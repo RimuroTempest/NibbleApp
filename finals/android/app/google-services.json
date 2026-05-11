@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "456343702094",
+    "project_id": "nibbleapp-b48bb",
+    "storage_bucket": "nibbleapp-b48bb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:456343702094:android:dda6743eecbad665a8111f",
+        "android_client_info": {
+          "package_name": "com.example.finals"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDtiRZMRxDfeOoBGLkXKZtIe0dVUbGo8hg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

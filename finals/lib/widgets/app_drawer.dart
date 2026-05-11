@@ -17,6 +17,7 @@ import 'change_password_sheet.dart';
 import 'edit_profile_sheet.dart';
 import 'manage_account_sheet.dart';
 import '../constants/app_colors.dart';
+import 'class_schedule_sheet.dart';
 
 
 class AppDrawer extends StatefulWidget {
@@ -50,6 +51,9 @@ class _AppDrawerState extends State<AppDrawer>
     _DrawerSection(title: 'Notifications', items: [
       _DrawerItem(icon: Icons.notifications_outlined,   label: 'Reminder Settings'),
       _DrawerItem(icon: Icons.info_outline,             label: 'Class Alerts'),
+    ]),
+    _DrawerSection(title: 'Class Schedule', items: [
+      _DrawerItem(icon: Icons.schedule_outlined,        label: 'Weekly View'),
     ]),
     _DrawerSection(title: 'App Settings', items: [
       _DrawerItem(icon: Icons.dark_mode_outlined,       label: 'Dark Mode'),
@@ -529,6 +533,12 @@ class _AppDrawerState extends State<AppDrawer>
       tap = () {
         Navigator.pop(context);
         showClassAlertsSheet(context);
+      };
+    }
+    if (tap == null && item.label == 'Weekly View') {
+      tap = () {
+        Navigator.pop(context);
+        showClassScheduleSheet(context);
       };
     }
     if (tap == null && item.label == 'Dark Mode') {

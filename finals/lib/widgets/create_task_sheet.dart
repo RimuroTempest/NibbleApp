@@ -46,10 +46,10 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
   bool         _showOptional = false;
   bool         _saving = false;
 
-  // ── Linked cost ───────────────────────────────────────────
+// ── Linked cost ───────────────────────────────────────────
   bool                  _addCost      = false;
   final _costCtrl       = TextEditingController();
-  WalletExpenseCategory _costCategory = WalletExpenseCategory.other;
+
 
   late AnimationController _fadeCtrl;
   late Animation<double>   _fadeAnim;
@@ -93,17 +93,19 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
                         'Jul','Aug','Sep','Oct','Nov','Dec'];
         final d = _deadlineDate;
         final dateRange = '${months[d.month - 1]} ${d.day}, ${d.year}';
+        // Map expense category → budget bucket
         WalletStore.instance.addExpense(WalletExpense(
-          id:        linkedExpenseId,
-          name:      _nameCtrl.text.trim(),
-          amount:    amount,
-          dateRange: dateRange,
-          dueDate:   _deadlineDate,
-          status:    WalletExpenseStatus.unpaid,
-          icon:      _costCategory.icon,
-          iconColor: _costCategory.color,
-          category:  _costCategory,
-          taskId:    linkedExpenseId,
+          id:         linkedExpenseId,
+          name:       _nameCtrl.text.trim(),
+          amount:     amount,
+          dateRange:  dateRange,
+          dueDate:    _deadlineDate,
+          status:     WalletExpenseStatus.unpaid,
+          icon:       WalletExpenseCategory.school.icon,
+          iconColor:  WalletExpenseCategory.school.color,
+          category:   WalletExpenseCategory.school,
+          taskId:     linkedExpenseId,
+          deductFrom: DeductFrom.academics,
         ));
       }
     }
@@ -346,13 +348,12 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
                     ),
 
                     // ── Add cost toggle ───────────────────────────
+                   // ── Add cost toggle ───────────────────────────
                     const SizedBox(height: 4),
                     _CostSection(
-                      addCost:    _addCost,
-                      costCtrl:   _costCtrl,
-                      category:   _costCategory,
-                      onToggle:   (v) => setState(() => _addCost = v),
-                      onCategory: (v) => setState(() => _costCategory = v),
+                      addCost:  _addCost,
+                      costCtrl: _costCtrl,
+                      onToggle: (v) => setState(() => _addCost = v),
                     ),
 
                     const SizedBox(height: 16),
@@ -1858,16 +1859,12 @@ class _IosDatePickerSheetState extends State<_IosDatePickerSheet> {
 class _CostSection extends StatelessWidget {
   final bool addCost;
   final TextEditingController costCtrl;
-  final WalletExpenseCategory category;
   final ValueChanged<bool> onToggle;
-  final ValueChanged<WalletExpenseCategory> onCategory;
 
   const _CostSection({
     required this.addCost,
     required this.costCtrl,
-    required this.category,
     required this.onToggle,
-    required this.onCategory,
   });
 
   @override
@@ -1948,53 +1945,6 @@ class _CostSection extends StatelessWidget {
                       ),
                     ),
                   ]),
-                ),
-                const SizedBox(height: 10),
-                // Category chips
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: WalletExpenseCategory.values.map((cat) {
-                    final selected = cat == category;
-                    return GestureDetector(
-                      onTap: () => onCategory(cat),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? cat.color.withOpacity(0.2)
-                              : AppColors.text.withOpacity(0.06),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: selected ? cat.color : Colors.transparent,
-                            width: 1.4,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(cat.icon,
-                                size: 13,
-                                color: selected
-                                    ? cat.color
-                                    : AppColors.text.withOpacity(0.45)),
-                            const SizedBox(width: 5),
-                            Text(cat.label,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: selected
-                                        ? cat.color
-                                        : AppColors.text.withOpacity(0.55),
-                                    fontWeight: selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w400)),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
                 ),
               ],
             ),

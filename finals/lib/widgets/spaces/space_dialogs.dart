@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import '../../constants/colors.dart';
 import '../../models/space.dart';
 import '../../models/app_notification.dart';
@@ -824,4 +825,443 @@ void showConfirmDeleteTask(
       ),
     ),
   );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Task Detail Sheet
+// ─────────────────────────────────────────────────────────────
+class TaskDetailSheet extends StatefulWidget {
+  final SpaceTask task;
+  final Space space;
+  final VoidCallback onCycleStatus;
+  final ValueChanged<List<String>> onAssign;
+  final ValueChanged<String> onUpdateNotes;
+  final ValueChanged<String> onUpdateTitle;
+  final ValueChanged<String> onAddAttachment;
+  final ValueChanged<SpaceAttachment> onRemoveAttachment;
+  final VoidCallback onDelete;
+  final String currentUser;
+
+  const TaskDetailSheet({
+    super.key,
+    required this.task,
+    required this.space,
+    required this.onCycleStatus,
+    required this.onAssign,
+    required this.onUpdateNotes,
+    required this.onUpdateTitle,
+    required this.onAddAttachment,
+    required this.onRemoveAttachment,
+    required this.onDelete,
+    required this.currentUser,
+  });
+
+  @override
+  State<TaskDetailSheet> createState() => _TaskDetailSheetState();
+}
+
+class _TaskDetailSheetState extends State<TaskDetailSheet> {
+  late TextEditingController _titleController;
+  late TextEditingController _notesController;
+  bool _isEditingTitle = false;
+  bool _isEditingNotes = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.task.title);
+    _notesController = TextEditingController(text: widget.task.description);
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  void _saveTitle() {
+    final trimmed = _titleController.text.trim();
+    if (trimmed.isEmpty) {
+      _titleController.text = widget.task.title;
+      setState(() => _isEditingTitle = false);
+      return;
+    }
+    widget.onUpdateTitle(trimmed);
+    setState(() => _isEditingTitle = false);
+  }
+
+  void _saveNotes() {
+    final trimmed = _notesController.text.trim();
+    widget.onUpdateNotes(trimmed);
+    setState(() => _isEditingNotes = false);
+  }
+
+  void _addAttachment() async {
+    final result = await FilePicker.platform.pickFiles(
+      allowMultiple: false,
+      type: FileType.any,
+    );
+    if (result != null && result.files.isNotEmpty) {
+      final file = result.files.first;
+      final name = file.name;
+      widget.onAddAttachment(name);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final task = widget.task;
+    final space = widget.space;
+
+    return Container(
+      margin: EdgeInsets.fromLTRB(12, 0, 12, 24 + mq.padding.bottom),
+      decoration: BoxDecoration(
+        color: AppColors.bgDeep,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: space.accentColor.withOpacity(0.25)),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4)),
+          BoxShadow(color: space.accentColor.withOpacity(0.08), blurRadius: 40, spreadRadius: -4),
+        ],
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Header
+            Container(
+              width: 36, height: 4,
+              margin: const EdgeInsets.only(top: 12),
+              decoration: BoxDecoration(
+                color: AppColors.text.withOpacity(0.18),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42, height: 42,
+                    decoration: BoxDecoration(
+                      color: space.accentColor.withOpacity(0.14),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: space.accentColor.withOpacity(0.3)),
+                    ),
+                    child: Icon(Icons.task_rounded, color: space.accentColor, size: 21),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Task Details', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                        Text('Manage task information', style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      width: 32, height: 32,
+                      decoration: BoxDecoration(
+                        color: AppColors.text.withOpacity(0.07),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Divider(height: 1, color: AppColors.text.withOpacity(0.07)),
+
+            // Content
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Title
+                  _FieldLabel(label: 'Title', icon: Icons.title_rounded),
+                  const SizedBox(height: 8),
+                  if (_isEditingTitle)
+                    TextField(
+                      controller: _titleController,
+                      autofocus: true,
+                      style: TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w600),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      onSubmitted: (_) => _saveTitle(),
+                    )
+                  else
+                    GestureDetector(
+                      onTap: () => setState(() => _isEditingTitle = true),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              task.title,
+                              style: TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Icon(Icons.edit_rounded, color: AppColors.text.withOpacity(0.4), size: 16),
+                        ],
+                      ),
+                    ),
+                  if (_isEditingTitle) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(() => _isEditingTitle = false),
+                          child: Text('Cancel', style: TextStyle(color: AppColors.text.withOpacity(0.5))),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: _saveTitle,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: space.accentColor,
+                            foregroundColor: AppColors.bg,
+                          ),
+                          child: const Text('Save'),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+
+                  // Status
+                  _FieldLabel(label: 'Status', icon: Icons.flag_rounded),
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: widget.onCycleStatus,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: task.statusColor.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: task.statusColor.withOpacity(0.3)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.circle, color: task.statusColor, size: 12),
+                          const SizedBox(width: 6),
+                          Text(task.status, style: TextStyle(color: task.statusColor, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Assigned To
+                  _FieldLabel(label: 'Assigned To', icon: Icons.person_rounded),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: task.assignedTo.map((name) {
+                      final displayName = name == widget.currentUser ? 'You' : name;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.text.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(displayName, style: TextStyle(color: AppColors.text, fontSize: 12)),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Notes
+                  _FieldLabel(label: 'Notes', icon: Icons.notes_rounded),
+                  const SizedBox(height: 8),
+                  if (_isEditingNotes)
+                    TextField(
+                      controller: _notesController,
+                      maxLines: 3,
+                      style: TextStyle(color: AppColors.text, fontSize: 14),
+                      decoration: InputDecoration(
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.text.withOpacity(0.2)),
+                        ),
+                        contentPadding: const EdgeInsets.all(12),
+                      ),
+                    )
+                  else
+                    GestureDetector(
+                      onTap: () => setState(() => _isEditingNotes = true),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.text.withOpacity(0.05),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          task.description.isEmpty ? 'Add notes...' : task.description,
+                          style: TextStyle(
+                            color: task.description.isEmpty ? AppColors.text.withOpacity(0.4) : AppColors.text,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_isEditingNotes) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(() => _isEditingNotes = false),
+                          child: Text('Cancel', style: TextStyle(color: AppColors.text.withOpacity(0.5))),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: _saveNotes,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: space.accentColor,
+                            foregroundColor: AppColors.bg,
+                          ),
+                          child: const Text('Save'),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+
+                  // Attachments
+                  _FieldLabel(label: 'Attachments', icon: Icons.attach_file_rounded),
+                  const SizedBox(height: 8),
+                  if (task.attachments.isEmpty)
+                    GestureDetector(
+                      onTap: _addAttachment,
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.text.withOpacity(0.05),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppColors.text.withOpacity(0.1)),
+                        ),
+                        child: Column(
+                          children: [
+                            Icon(Icons.add_rounded, color: AppColors.text.withOpacity(0.4), size: 24),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Add attachment',
+                              style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 14),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    Column(
+                      children: [
+                        ...task.attachments.map((attachment) => Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppColors.text.withOpacity(0.05),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(attachment.icon, color: attachment.color, size: 20),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    attachment.name,
+                                    style: TextStyle(color: AppColors.text, fontSize: 14),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: () => widget.onRemoveAttachment(attachment),
+                                  icon: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.4), size: 16),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )),
+                        GestureDetector(
+                          onTap: _addAttachment,
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppColors.text.withOpacity(0.05),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.text.withOpacity(0.1)),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.add_rounded, color: AppColors.text.withOpacity(0.4), size: 16),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Add attachment',
+                                  style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 14),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 20),
+
+                  // Delete button
+                  Center(
+                    child: TextButton(
+                      onPressed: widget.onDelete,
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFE87070),
+                      ),
+                      child: const Text('Delete Task'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Field label
+// ─────────────────────────────────────────────────────────────
+class _FieldLabel extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  const _FieldLabel({required this.label, required this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: AppColors.subtitle, size: 12),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(
+            color: AppColors.subtitle,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
+          ),
+        ),
+      ],
+    );
+  }
 }

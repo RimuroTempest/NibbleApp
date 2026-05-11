@@ -5,7 +5,8 @@ import '../../models/event.dart';
 import '../../store/task_store.dart';
 import 'task_detail_sheet.dart';
 import '../../constants/app_colors.dart';
-
+import '../../store/class_schedule_store.dart';
+import '../../models/class_schedule.dart';
 // ─────────────────────────────────────────────────────────────
 // Models
 // ─────────────────────────────────────────────────────────────
@@ -275,7 +276,27 @@ class _WeeklyPlannerCalendarState extends State<WeeklyPlannerCalendar>
         cursor = cursor.add(const Duration(days: 1));
       }
     }
-
+    // ── Class schedules from ClassScheduleStore ──────────────
+for (final schedule in ClassScheduleStore.instance.schedules) {
+  for (final day in schedule.days) {
+    final weekday = day; // already 1=Mon
+    final startHour = schedule.time.hour + schedule.time.minute / 60.0;
+    final endHour   = startHour + 1.0;
+    events.add(PlanEvent(
+      title:      schedule.name,
+      categoryId: _kCatEventAcademic,
+      color:      const Color(0xFF3BBFA3),
+      weekday:    weekday,
+      startHour:  startHour.clamp(widget.startHour.toDouble(), widget.endHour.toDouble()),
+      endHour:    endHour.clamp(startHour, widget.endHour.toDouble()),
+      taskId:     schedule.id,
+      priority:   TaskPriority.medium,
+      hasTime:    true,
+      status:     TaskStatus.notStarted,
+      isEvent:    false,
+    ));
+  }
+}
     return events;
   }
 

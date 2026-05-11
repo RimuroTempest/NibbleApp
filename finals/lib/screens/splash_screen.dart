@@ -4,6 +4,8 @@ import '../store/auth_store.dart';
 import 'login_screen.dart';
 import '../main.dart';
 import '../constants/app_colors.dart';
+import 'package:google_fonts/google_fonts.dart';
+
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -59,28 +61,28 @@ class _SplashScreenState extends State<SplashScreen>
     _runSequence();
   }
 
-  Future<void> _runSequence() async {
+Future<void> _runSequence() async {
     await Future.delayed(const Duration(milliseconds: 200));
     _arcController.forward();
     await Future.delayed(const Duration(milliseconds: 300));
     _rabbitController.forward();
     await Future.delayed(const Duration(milliseconds: 400));
     _textController.forward();
-    // Hold for a moment then fade out
     await Future.delayed(const Duration(milliseconds: 1800));
-    await _fadeOutController.forward();
+    await _fadeOutController.forward().orCancel.catchError((_) {});
+    debugPrint('mounted: $mounted, isLoggedIn: ${AuthStore.instance.isLoggedIn}');
     if (mounted) {
-      if (AuthStore.instance.isLoggedIn) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const MainScaffold()),
-          (route) => false,
-        );
-      } else {
+      if (!AuthStore.instance.isLoggedIn) {
         Navigator.of(context).pushReplacement(
           PageRouteBuilder(
             pageBuilder: (_, __, ___) => const LoginScreen(),
             transitionDuration: Duration.zero,
           ),
+        );
+      } else {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const MainScaffold()),
+          (route) => false,
         );
       }
     }
@@ -120,9 +122,9 @@ class _SplashScreenState extends State<SplashScreen>
                   scale: _arcScale.value,
                   alignment: Alignment.bottomCenter,
                   child: SizedBox(
-                    height: size.height * 0.55,
+                    height: size.height * 0.57,
                     child: CustomPaint(
-                      painter: _ArcPainter(),
+                      painter: _ArcPainter(heightFactor: 0.0),
                       size: Size(size.width, size.height * 0.55),
                     ),
                   ),
@@ -132,40 +134,39 @@ class _SplashScreenState extends State<SplashScreen>
 
             // ── Nibble text + subtitle ───────────────────────
             Positioned(
-              bottom: size.height * 0.32,
-              left: 0,
-              right: 0,
-              child: AnimatedBuilder(
-                animation: _textFade,
-                builder: (_, __) => Opacity(
-                  opacity: _textFade.value,
-                  child: Column(
-                    children: [
-                      Text(
-                        'Nibble',
-                        style: TextStyle(
-                          fontFamily: 'Georgia',
-                          fontStyle: FontStyle.italic,
-                          fontSize: 52,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.accent,
-                          letterSpacing: 1.5,
-                        ),
+            bottom: size.height * 0.52,
+            left: 0,
+            right: 0,
+            child: AnimatedBuilder(
+              animation: _textFade,
+              builder: (_, __) => Opacity(
+                opacity: _textFade.value,
+                child: Column(
+                  children: [
+                    Text(
+                      'Nibble',
+                      style: GoogleFonts.poppins(
+                        fontSize: 56,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.accent,
+                        letterSpacing: 1.5,
+                        fontStyle: FontStyle.italic,
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'A student life management app.',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.icon,
-                        ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'A student life management app.',
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.icon,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
+          ),
 
             // ── Big rabbit (bottom) ──────────────────────────
             Positioned(
@@ -179,7 +180,7 @@ class _SplashScreenState extends State<SplashScreen>
                   return Transform.translate(
                     offset: Offset(0, slideOffset),
                     child: SizedBox(
-                      height: size.height * 0.28,
+                      height: size.height * 0.48,
                       child: Image.asset(
                         'assets/images/main.png',
                         fit: BoxFit.contain,
@@ -199,18 +200,36 @@ class _SplashScreenState extends State<SplashScreen>
 
 // ── White arch background ──────────────────────────────────────
 class _ArcPainter extends CustomPainter {
+  final double heightFactor;
+
+  _ArcPainter({this.heightFactor = 0.4});
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()..color = AppColors.lightFill;
+
+    final baseY = size.height * heightFactor;
+
     final path = Path();
-    path.moveTo(0, size.height * 0.25);
-    path.quadraticBezierTo(size.width / 2, -size.height * 0.05, size.width, size.height * 0.25);
+
+    path.moveTo(0, baseY);
+
+    path.quadraticBezierTo(
+      size.width * 0.5,
+      size.height * (heightFactor - 0.28),
+      size.width,
+      baseY,
+    );
+
     path.lineTo(size.width, size.height);
     path.lineTo(0, size.height);
     path.close();
+
     canvas.drawPath(path, paint);
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter _) => true;
+  bool shouldRepaint(covariant _ArcPainter oldDelegate) {
+    return oldDelegate.heightFactor != heightFactor;
+  }
 }

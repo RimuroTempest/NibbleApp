@@ -1,16 +1,61 @@
 import 'package:flutter/material.dart';
 import '../../constants/colors.dart';
-import '../../store/wallet_store.dart' show SavingsEntry;
+import '../../store/wallet_store.dart' show SavingsEntry, WalletStore;
 import '../../constants/app_colors.dart';
 
 // ─────────────────────────────────────────────────────────────
-// Data models (shared across wallet_screen.dart + wallet_sheet.dart)
+// DeductFrom — where the money for an expense comes from
+// ─────────────────────────────────────────────────────────────
+enum DeductFrom {
+  academics,
+  discretionary,
+  savings,
+  doNotDeduct;
+
+  String get label {
+    switch (this) {
+      case DeductFrom.academics:    return 'Academics';
+      case DeductFrom.discretionary: return 'Discretionary';
+      case DeductFrom.savings:      return 'Savings';
+      case DeductFrom.doNotDeduct:  return 'Do Not Deduct';
+    }
+  }
+
+  IconData get icon {
+    switch (this) {
+      case DeductFrom.academics:    return Icons.school_rounded;
+      case DeductFrom.discretionary: return Icons.shopping_bag_rounded;
+      case DeductFrom.savings:      return Icons.savings_rounded;
+      case DeductFrom.doNotDeduct:  return Icons.money_off_rounded;
+    }
+  }
+
+  Color get color {
+    switch (this) {
+      case DeductFrom.academics:    return const Color(0xFF9B88E8);
+      case DeductFrom.discretionary: return AppColors.link;
+      case DeductFrom.savings:      return const Color(0xFF3BBFA3);
+      case DeductFrom.doNotDeduct:  return AppColors.subtitle;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {'deductFrom': name};
+
+  static DeductFrom fromString(String? s) {
+    switch (s) {
+      case 'academics':     return DeductFrom.academics;
+      case 'discretionary': return DeductFrom.discretionary;
+      case 'savings':       return DeductFrom.savings;
+      default:              return DeductFrom.doNotDeduct;
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Data models
 // ─────────────────────────────────────────────────────────────
 enum WalletExpenseStatus { overdue, unpaid, paid }
 
-// ─────────────────────────────────────────────────────────────
-// Expense category — drives icon, color, and chart grouping.
-// ─────────────────────────────────────────────────────────────
 enum WalletExpenseCategory {
   food,
   transport,
@@ -53,14 +98,9 @@ enum WalletExpenseCategory {
   }
 }
 
-// ─────────────────────────────────────────────────────────────
-// Sort options for expense lists
-// ─────────────────────────────────────────────────────────────
 enum _WalletSortBy { dueDate, amount, status, category }
 
 class WalletExpense {
-  /// Stable unique identifier — used for notification dedup IDs.
-  /// Format: millisecondsSinceEpoch string, or 'exp_<taskId>' for task-linked expenses.
   final String id;
   final String name;
   final double amount;
@@ -71,13 +111,13 @@ class WalletExpense {
   final IconData icon;
   final Color iconColor;
   final WalletExpenseCategory category;
-  final DateTime? paidAt; // set when status becomes paid
-
-  /// ID of a linked personal [Task]. Null if no task is attached.
+  final DateTime? paidAt;
   final String? taskId;
-
-  /// ID of a linked personal [Event]. Null if no event is attached.
   final String? eventId;
+  /// Which budget bucket this expense is deducted from.
+  final DeductFrom deductFrom;
+  /// Key for user-added custom budget categories (null for built-in DeductFrom).
+  final String? customBudgetKey;
 
   const WalletExpense({
     required this.id,
@@ -93,6 +133,8 @@ class WalletExpense {
     this.category = WalletExpenseCategory.other,
     this.taskId,
     this.eventId,
+    this.deductFrom = DeductFrom.doNotDeduct,
+    this.customBudgetKey,
   });
 
   WalletExpense copyWith({
@@ -112,6 +154,9 @@ class WalletExpense {
     bool clearTaskId = false,
     String? eventId,
     bool clearEventId = false,
+    DeductFrom? deductFrom,
+    String? customBudgetKey,
+    bool clearCustomBudgetKey = false,
   }) {
     return WalletExpense(
       id:        id        ?? this.id,
@@ -127,6 +172,8 @@ class WalletExpense {
       category:  category  ?? this.category,
       taskId:    clearTaskId ? null : (taskId ?? this.taskId),
       eventId:   clearEventId ? null : (eventId ?? this.eventId),
+      deductFrom: deductFrom ?? this.deductFrom,
+      customBudgetKey: clearCustomBudgetKey ? null : (customBudgetKey ?? this.customBudgetKey),
     );
   }
 
@@ -140,11 +187,13 @@ class WalletExpense {
     'iconFontFamily': icon.fontFamily,
     'iconColor': iconColor.value,
     'category':  category.index,
+    'deductFrom': deductFrom.name,
     if (paidAt != null) 'paidAt': paidAt!.toIso8601String(),
     if (savingNote != null) 'savingNote': savingNote,
     if (dueDate != null) 'dueDate': dueDate!.toIso8601String(),
     if (taskId != null) 'taskId': taskId,
     if (eventId != null) 'eventId': eventId,
+    if (customBudgetKey != null) 'customBudgetKey': customBudgetKey,
   };
 
   factory WalletExpense.fromJson(Map<String, dynamic> json) {
@@ -152,14 +201,13 @@ class WalletExpense {
     final status = WalletExpenseStatus.values[
         statusIndex.clamp(0, WalletExpenseStatus.values.length - 1)];
 
-    // Parse dueDate — gracefully ignore corrupt values.
     DateTime? dueDate;
     final dueDateRaw = json['dueDate'] as String?;
     if (dueDateRaw != null) {
       try { dueDate = DateTime.parse(dueDateRaw); } catch (_) {}
     }
 
-    final catIndex = (json['category'] as num?)?.toInt() ?? 5;
+    final catIndex = (json['category'] as num?)?.toInt() ?? 4;
     final category = WalletExpenseCategory.values[
         catIndex.clamp(0, WalletExpenseCategory.values.length - 1)];
 
@@ -169,7 +217,6 @@ class WalletExpense {
       try { paidAt = DateTime.parse(paidAtRaw); } catch (_) {}
     }
 
-    // ── id — fall back to a hash of name+dateRange for legacy records ──
     final id = json['id'] as String? ??
         '${json['name']}_${json['dateRange']}'.hashCode.toString();
 
@@ -190,6 +237,8 @@ class WalletExpense {
       category:   category,
       taskId:     json['taskId']  as String?,
       eventId:    json['eventId'] as String?,
+      deductFrom: DeductFrom.fromString(json['deductFrom'] as String?),
+      customBudgetKey: json['customBudgetKey'] as String?,
     );
   }
 }
@@ -214,6 +263,7 @@ class WalletSheet extends StatefulWidget {
   final void Function(double amount, String? note)? onAddToSavings;
   final void Function(double amount, String? note)? onWithdrawFromSavings;
   final VoidCallback? onClearSavingsLog;
+  final void Function(WalletExpense expense)? onAddExpense;
 
   const WalletSheet({
     super.key,
@@ -230,6 +280,7 @@ class WalletSheet extends StatefulWidget {
     this.onAddToSavings,
     this.onWithdrawFromSavings,
     this.onClearSavingsLog,
+    this.onAddExpense,
   });
 
   @override
@@ -252,10 +303,8 @@ class _WalletSheetState extends State<WalletSheet> {
           if (b.dueDate == null) return -1;
           return a.dueDate!.compareTo(b.dueDate!);
         });
-        break;
       case _WalletSortBy.amount:
         copy.sort((a, b) => b.amount.compareTo(a.amount));
-        break;
       case _WalletSortBy.status:
         const order = {
           WalletExpenseStatus.overdue: 0,
@@ -263,10 +312,8 @@ class _WalletSheetState extends State<WalletSheet> {
           WalletExpenseStatus.paid:    2,
         };
         copy.sort((a, b) => order[a.status]!.compareTo(order[b.status]!));
-        break;
       case _WalletSortBy.category:
         copy.sort((a, b) => a.category.label.compareTo(b.category.label));
-        break;
     }
     return copy;
   }
@@ -298,6 +345,28 @@ class _WalletSheetState extends State<WalletSheet> {
     );
   }
 
+void _openAddExpense() {
+    if (widget.onAddExpense == null) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _AddExpenseSheet(onAdd: widget.onAddExpense!),
+    );
+  }
+
+  void _openBigBudgetEvent() {
+    if (widget.onAddExpense == null) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _BigBudgetEventSheet(
+        onAdd: widget.onAddExpense!,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sortedUpcoming = _sorted(widget.upcoming, _upcomingSort);
@@ -307,75 +376,11 @@ class _WalletSheetState extends State<WalletSheet> {
       controller: widget.scrollController,
       physics: const ClampingScrollPhysics(),
       slivers: [
-        // ── Pinned header ────────────────────────────────────────────────
-        SliverAppBar(
-          pinned: true,
-          automaticallyImplyLeading: false,
-          backgroundColor: AppColors.text,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.black12,
-          elevation: 0.5,
-          toolbarHeight: _headerHeight,
-          flexibleSpace: FlexibleSpaceBar(
-            collapseMode: CollapseMode.none,
-            background: _WalletSheetHeader(
-              dailyAllowance: widget.dailyAllowance,
-              savings: widget.savings,
-              monthlyBudget: widget.monthlyBudget,
-              budgetUsed: widget.budgetUsed,
-              upcomingCount: widget.upcoming.length,
-              onAddToSavings: widget.onAddToSavings,
-            ),
-          ),
-        ),
+        // ── Pinned header ──────────────────────────────────
+  
 
-        // ── Upcoming Expenses ────────────────────────────────────────────
-        SliverToBoxAdapter(
-          child: _SheetSectionHeader(
-            title: 'Upcoming Expenses',
-            sortLabel: _sortLabel(_upcomingSort),
-            onSort: widget.upcoming.isNotEmpty
-                ? () => _showSortSheet(
-                    current: _upcomingSort,
-                    onChanged: (s) => _upcomingSort = s,
-                  )
-                : null,
-          ),
-        ),
-        SliverToBoxAdapter(child: const SizedBox(height: 8)),
-
-        if (sortedUpcoming.isEmpty)
-          SliverToBoxAdapter(
-            child: _SheetEmptyState(
-              icon: Icons.event_available_rounded,
-              message: 'No upcoming expenses',
-            ),
-          )
-        else
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, i) {
-                // Cast to IndexedExpense so we read the real store index.
-                // Extension getters are resolved statically in Dart and cannot
-                // be overridden, so _storeIndex always returned null before.
-                final item = sortedUpcoming[i] as IndexedExpense;
-                final idx  = item.storeIndex;
-                return _ExpenseItem(
-                  expense: item,
-                  onTogglePaid: widget.onTogglePaid != null
-                      ? () => widget.onTogglePaid!(idx)
-                      : null,
-                  onDelete: widget.onDeleteExpense != null
-                      ? () => widget.onDeleteExpense!(idx)
-                      : null,
-                );
-              },
-              childCount: sortedUpcoming.length,
-            ),
-          ),
-
-        // ── Recent Expenses ──────────────────────────────────────────────
-        SliverToBoxAdapter(child: const SizedBox(height: 20)),
+     // ── Recent Expenses ────────────────────────────────
+        SliverToBoxAdapter(child: const SizedBox(height: 12)),
         SliverToBoxAdapter(
           child: _SheetSectionHeader(
             title: 'Recent Expenses',
@@ -417,7 +422,7 @@ class _WalletSheetState extends State<WalletSheet> {
             ),
           ),
 
-        // ── Savings Log ──────────────────────────────────────────────────
+        // ── Savings Log ────────────────────────────────────
         SliverToBoxAdapter(child: const SizedBox(height: 20)),
         SliverToBoxAdapter(
           child: Builder(
@@ -443,7 +448,6 @@ class _WalletSheetState extends State<WalletSheet> {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                // Handle
                                 Container(
                                   width: 36, height: 4,
                                   margin: const EdgeInsets.only(bottom: 20),
@@ -452,38 +456,23 @@ class _WalletSheetState extends State<WalletSheet> {
                                     borderRadius: BorderRadius.circular(2),
                                   ),
                                 ),
-                                // Icon
                                 Container(
                                   width: 52, height: 52,
                                   decoration: BoxDecoration(
                                     color: const Color(0xFFE87070).withOpacity(0.14),
                                     shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: const Color(0xFFE87070).withOpacity(0.3),
-                                      width: 1.5,
-                                    ),
+                                    border: Border.all(color: const Color(0xFFE87070).withOpacity(0.3), width: 1.5),
                                   ),
-                                  child: const Icon(Icons.delete_sweep_rounded,
-                                      color: Color(0xFFE87070), size: 24),
+                                  child: const Icon(Icons.delete_sweep_rounded, color: Color(0xFFE87070), size: 24),
                                 ),
                                 const SizedBox(height: 16),
-                                const Text(
-                                  'Clear Savings Log?',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
+                                const Text('Clear Savings Log?',
+                                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
                                 const SizedBox(height: 8),
                                 Text(
                                   'All log entries will be removed. Your total savings amount won\'t be affected.',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: Colors.white.withOpacity(0.55),
-                                    fontSize: 13,
-                                    height: 1.45,
-                                  ),
+                                  style: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 13, height: 1.45),
                                 ),
                                 const SizedBox(height: 24),
                                 Row(
@@ -495,22 +484,14 @@ class _WalletSheetState extends State<WalletSheet> {
                                           decoration: BoxDecoration(
                                             borderRadius: BorderRadius.circular(14),
                                             color: Colors.white.withOpacity(0.08),
-                                            border: Border.all(
-                                                color: Colors.white.withOpacity(0.12)),
+                                            border: Border.all(color: Colors.white.withOpacity(0.12)),
                                           ),
                                           child: Material(
                                             color: Colors.transparent,
                                             child: InkWell(
                                               borderRadius: BorderRadius.circular(14),
                                               onTap: () => Navigator.pop(ctx, false),
-                                              child: const Center(
-                                                child: Text('Cancel',
-                                                    style: TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 15,
-                                                      fontWeight: FontWeight.w500,
-                                                    )),
-                                              ),
+                                              child: const Center(child: Text('Cancel', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500))),
                                             ),
                                           ),
                                         ),
@@ -523,30 +504,15 @@ class _WalletSheetState extends State<WalletSheet> {
                                         child: DecoratedBox(
                                           decoration: BoxDecoration(
                                             borderRadius: BorderRadius.circular(14),
-                                            gradient: const LinearGradient(
-                                              colors: [Color(0xFFE87070), Color(0xFFD45F5F)],
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: const Color(0xFFE87070).withOpacity(0.35),
-                                                blurRadius: 12,
-                                                offset: const Offset(0, 4),
-                                              ),
-                                            ],
+                                            gradient: const LinearGradient(colors: [Color(0xFFE87070), Color(0xFFD45F5F)]),
+                                            boxShadow: [BoxShadow(color: const Color(0xFFE87070).withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 4))],
                                           ),
                                           child: Material(
                                             color: Colors.transparent,
                                             child: InkWell(
                                               borderRadius: BorderRadius.circular(14),
                                               onTap: () => Navigator.pop(ctx, true),
-                                              child: const Center(
-                                                child: Text('Clear',
-                                                    style: TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 15,
-                                                      fontWeight: FontWeight.bold,
-                                                    )),
-                                              ),
+                                              child: const Center(child: Text('Clear', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold))),
                                             ),
                                           ),
                                         ),
@@ -562,14 +528,9 @@ class _WalletSheetState extends State<WalletSheet> {
                       },
                       child: Row(
                         children: [
-                          Text('Clear',
-                              style: TextStyle(
-                                  color: AppColors.icon,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500)),
-                          SizedBox(width: 3),
-                          Icon(Icons.delete_sweep_rounded,
-                              color: AppColors.icon, size: 16),
+                          Text('Clear', style: TextStyle(color: AppColors.icon, fontSize: 12, fontWeight: FontWeight.w500)),
+                          const SizedBox(width: 3),
+                          Icon(Icons.delete_sweep_rounded, color: AppColors.icon, size: 16),
                         ],
                       ),
                     ),
@@ -593,14 +554,9 @@ class _WalletSheetState extends State<WalletSheet> {
                       },
                       child: const Row(
                         children: [
-                          Text('Withdraw',
-                              style: TextStyle(
-                                  color: Color(0xFF9B88E8),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600)),
+                          Text('Withdraw', style: TextStyle(color: Color(0xFF9B88E8), fontSize: 12, fontWeight: FontWeight.w600)),
                           SizedBox(width: 3),
-                          Icon(Icons.arrow_circle_down_rounded,
-                              color: Color(0xFF9B88E8), size: 16),
+                          Icon(Icons.arrow_circle_down_rounded, color: Color(0xFF9B88E8), size: 16),
                         ],
                       ),
                     ),
@@ -614,21 +570,14 @@ class _WalletSheetState extends State<WalletSheet> {
                           context: context,
                           isScrollControlled: true,
                           backgroundColor: Colors.transparent,
-                          builder: (_) => _AddSavingsSheet(
-                            onAdd: widget.onAddToSavings!,
-                          ),
+                          builder: (_) => _AddSavingsSheet(onAdd: widget.onAddToSavings!),
                         );
                       },
                       child: const Row(
                         children: [
-                          Text('Add',
-                              style: TextStyle(
-                                  color: Color(0xFF3BBFA3),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600)),
+                          Text('Add', style: TextStyle(color: Color(0xFF3BBFA3), fontSize: 12, fontWeight: FontWeight.w600)),
                           SizedBox(width: 3),
-                          Icon(Icons.add_circle_rounded,
-                              color: Color(0xFF3BBFA3), size: 18),
+                          Icon(Icons.add_circle_rounded, color: Color(0xFF3BBFA3), size: 18),
                         ],
                       ),
                     ),
@@ -650,21 +599,920 @@ class _WalletSheetState extends State<WalletSheet> {
           SliverList(
             delegate: SliverChildBuilderDelegate(
               (context, i) {
-                final entry = widget.savingsLog[widget.savingsLog.length - 1 - i]; // newest first
+                final entry = widget.savingsLog[widget.savingsLog.length - 1 - i];
                 return _SavingsLogItem(entry: entry);
               },
               childCount: widget.savingsLog.length,
             ),
           ),
 
-        // ── Bottom padding ───────────────────────────────────────────────
         SliverToBoxAdapter(child: const SizedBox(height: 80)),
       ],
     );
   }
 }
 
-// ── Pinned header widget ──────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────
+// Add Expense button
+// ─────────────────────────────────────────────────────────────
+class _AddExpenseButton extends StatefulWidget {
+  final VoidCallback onTap;
+  const _AddExpenseButton({required this.onTap});
+
+  @override
+  State<_AddExpenseButton> createState() => _AddExpenseButtonState();
+}
+
+class _AddExpenseButtonState extends State<_AddExpenseButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: _pressed
+              ? AppColors.accent.withOpacity(0.18)
+              : AppColors.accent.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _pressed
+                ? AppColors.accent.withOpacity(0.7)
+                : AppColors.accent.withOpacity(0.35),
+            width: 1.2,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 34, height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.accent.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.receipt_long_rounded, color: AppColors.accent, size: 18),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Add Expense',
+                      style: TextStyle(color: AppColors.bg, fontSize: 14, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 1),
+                  Text('Log a daily expense',
+                      style: TextStyle(color: AppColors.icon, fontSize: 11)),
+                ],
+              ),
+            ),
+            Icon(Icons.add_rounded, color: AppColors.accent.withOpacity(0.8), size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Big Budget Event button
+// ─────────────────────────────────────────────────────────────
+class _BigBudgetEventButton extends StatefulWidget {
+  final VoidCallback onTap;
+  const _BigBudgetEventButton({required this.onTap});
+
+  @override
+  State<_BigBudgetEventButton> createState() => _BigBudgetEventButtonState();
+}
+
+class _BigBudgetEventButtonState extends State<_BigBudgetEventButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: _pressed
+              ? const Color(0xFFF5A623).withOpacity(0.14)
+              : const Color(0xFFF5A623).withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _pressed
+                ? const Color(0xFFF5A623).withOpacity(0.6)
+                : const Color(0xFFF5A623).withOpacity(0.30),
+            width: 1.2,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 34, height: 34,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5A623).withOpacity(0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.bolt_rounded, color: Color(0xFFF5A623), size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Big Budget Event',
+                      style: TextStyle(color: AppColors.bg, fontSize: 14, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 1),
+                  Text('Log a one-time large expense',
+                      style: TextStyle(color: AppColors.icon, fontSize: 11)),
+                ],
+              ),
+            ),
+            Icon(Icons.add_rounded, color: const Color(0xFFF5A623).withOpacity(0.8), size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Add Expense sheet (simple daily expense)
+// ─────────────────────────────────────────────────────────────
+class _AddExpenseSheet extends StatefulWidget {
+  final void Function(WalletExpense expense) onAdd;
+  const _AddExpenseSheet({required this.onAdd});
+
+  @override
+  State<_AddExpenseSheet> createState() => _AddExpenseSheetState();
+}
+
+class _AddExpenseSheetState extends State<_AddExpenseSheet> {
+  final _nameController   = TextEditingController();
+  final _amountController = TextEditingController();
+  final _noteController   = TextEditingController();
+
+  WalletExpenseCategory _category  = WalletExpenseCategory.food;
+  DeductFrom            _deductFrom = DeductFrom.doNotDeduct;
+  DateTime?             _dueDate;
+
+  String? _nameError;
+  String? _amountError;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _amountController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dueDate ?? now,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 3),
+      builder: (ctx, child) => Theme(
+        data: Theme.of(ctx).copyWith(
+          colorScheme: ColorScheme.dark(
+            primary: AppColors.accent,
+            onPrimary: Colors.black,
+            surface: AppColors.bgDeep,
+            onSurface: Colors.white,
+          ),
+          dialogBackgroundColor: AppColors.bgDeep,
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) setState(() => _dueDate = picked);
+  }
+
+  void _submit() {
+    final name   = _nameController.text.trim();
+    final amount = double.tryParse(_amountController.text.trim());
+    bool valid   = true;
+
+    if (name.isEmpty) {
+      setState(() => _nameError = 'Enter a name');
+      valid = false;
+    }
+    if (amount == null || amount <= 0) {
+      setState(() => _amountError = 'Enter a valid amount');
+      valid = false;
+    }
+    if (!valid) return;
+
+    final now = DateTime.now();
+    final dateLabel = _dueDate != null
+        ? '${_dueDate!.day}/${_dueDate!.month}/${_dueDate!.year}'
+        : '${now.day}/${now.month}/${now.year}';
+
+    final expense = WalletExpense(
+      id:        '${now.millisecondsSinceEpoch}',
+      name:      name,
+      amount:    amount!,
+      dateRange: dateLabel,
+      dueDate:   _dueDate,
+      status:    WalletExpenseStatus.unpaid,
+      icon:      _category.icon,
+      iconColor: _category.color,
+      category:  _category,
+      deductFrom: _deductFrom,
+      savingNote: _noteController.text.trim().isEmpty ? null : _noteController.text.trim(),
+    );
+
+    Navigator.pop(context);
+    widget.onAdd(expense);
+  }
+
+  InputDecoration _inputDecoration({required String hint, String? errorText, Widget? prefix}) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 14),
+      prefixIcon: prefix != null ? Padding(padding: const EdgeInsets.only(left: 14, right: 8), child: prefix) : null,
+      prefixIconConstraints: prefix != null ? const BoxConstraints(minWidth: 0, minHeight: 0) : null,
+      errorText: errorText,
+      errorStyle: const TextStyle(color: Color(0xFFE87070), fontSize: 11),
+      filled: true,
+      fillColor: AppColors.text.withOpacity(0.05),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
+      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+      focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+      child: Container(
+        margin: EdgeInsets.fromLTRB(12, 0, 12, 24 + mq.padding.bottom),
+        decoration: BoxDecoration(
+          color: AppColors.bgDeep,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: AppColors.accent.withOpacity(0.25)),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4))],
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 12),
+                  decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
+                child: Row(children: [
+                  Container(width: 42, height: 42,
+                    decoration: BoxDecoration(color: AppColors.accent.withOpacity(0.14), shape: BoxShape.circle, border: Border.all(color: AppColors.accent.withOpacity(0.3), width: 1.5)),
+                    child: Icon(Icons.receipt_long_rounded, color: AppColors.accent, size: 21)),
+                  const SizedBox(width: 13),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Add Expense', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                    Text('Log a daily expense', style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+                  ]),
+                  const Spacer(),
+                  GestureDetector(onTap: () => Navigator.pop(context),
+                    child: Container(width: 32, height: 32, decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
+                      child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17))),
+                ]),
+              ),
+              const SizedBox(height: 16),
+              Divider(height: 1, color: AppColors.text.withOpacity(0.07)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _FieldLabel(icon: Icons.label_rounded, label: 'Expense Name'),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _nameController,
+                    style: TextStyle(color: AppColors.text, fontSize: 15),
+                    textCapitalization: TextCapitalization.words,
+                    onChanged: (_) { if (_nameError != null) setState(() => _nameError = null); },
+                    decoration: _inputDecoration(hint: 'e.g. Lunch, Jeepney fare', errorText: _nameError),
+                  ),
+                  const SizedBox(height: 16),
+                  _FieldLabel(icon: Icons.attach_money_rounded, label: 'Amount'),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _amountController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
+                    onChanged: (_) { if (_amountError != null) setState(() => _amountError = null); },
+                    decoration: _inputDecoration(
+                      hint: '0.00',
+                      errorText: _amountError,
+                      prefix: Text('₱', style: TextStyle(color: AppColors.accent, fontSize: 16, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _FieldLabel(icon: Icons.category_rounded, label: 'Category'),
+                  const SizedBox(height: 8),
+                  _CategoryPicker(selected: _category, onChanged: (c) => setState(() => _category = c)),
+                  const SizedBox(height: 16),
+                  _FieldLabel(icon: Icons.account_balance_wallet_rounded, label: 'Deduct From'),
+                  const SizedBox(height: 8),
+                  _DeductFromPicker(selected: _deductFrom, onChanged: (d) => setState(() => _deductFrom = d)),
+                  const SizedBox(height: 16),
+                  _FieldLabel(icon: Icons.calendar_today_rounded, label: 'Due Date', optional: true),
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: _pickDate,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: AppColors.text.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: _dueDate != null ? AppColors.accent.withOpacity(0.5) : AppColors.text.withOpacity(0.10)),
+                      ),
+                      child: Row(children: [
+                        Icon(Icons.calendar_today_rounded, size: 16, color: _dueDate != null ? AppColors.accent : AppColors.text.withOpacity(0.3)),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(
+                          _dueDate != null ? '${_dueDate!.day}/${_dueDate!.month}/${_dueDate!.year}' : 'Set due date (optional)',
+                          style: TextStyle(color: _dueDate != null ? AppColors.text : AppColors.text.withOpacity(0.3), fontSize: 14),
+                        )),
+                        if (_dueDate != null)
+                          GestureDetector(
+                            onTap: () => setState(() => _dueDate = null),
+                            child: Icon(Icons.close_rounded, size: 16, color: AppColors.text.withOpacity(0.35)),
+                          ),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _FieldLabel(icon: Icons.notes_rounded, label: 'Note', optional: true),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _noteController,
+                    style: TextStyle(color: AppColors.text, fontSize: 14),
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: _inputDecoration(hint: 'e.g. Bought lunch at canteen'),
+                  ),
+                ]),
+              ),
+              Container(
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.text.withOpacity(0.07)))),
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                child: SizedBox(
+                  width: double.infinity, height: 50,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: AppColors.accent,
+                      boxShadow: [BoxShadow(color: AppColors.accent.withOpacity(0.35), blurRadius: 16, offset: const Offset(0, 4))],
+                    ),
+                    child: Material(color: Colors.transparent, child: InkWell(
+                      borderRadius: BorderRadius.circular(14), onTap: _submit,
+                      child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.receipt_long_rounded, color: AppColors.bg, size: 18),
+                        const SizedBox(width: 7),
+                        Text('Add Expense', style: TextStyle(color: AppColors.bg, fontSize: 15, fontWeight: FontWeight.bold)),
+                      ])),
+                    )),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Big Budget Event sheet
+// ─────────────────────────────────────────────────────────────
+class _BigBudgetEventSheet extends StatefulWidget {
+  final void Function(WalletExpense expense) onAdd;
+  const _BigBudgetEventSheet({required this.onAdd});
+
+  @override
+  State<_BigBudgetEventSheet> createState() => _BigBudgetEventSheetState();
+}
+
+class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
+  final _nameController   = TextEditingController();
+  final _amountController = TextEditingController();
+  final _noteController   = TextEditingController();
+
+  WalletExpenseCategory _category  = WalletExpenseCategory.school;
+  DeductFrom            _deductFrom = DeductFrom.academics;
+  DateTime?             _dueDate;
+  DateTime?             _deadline;
+
+  String? _nameError;
+  String? _amountError;
+
+  static const _amber = Color(0xFFF5A623);
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _amountController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate(bool isDeadline) async {
+    final now = DateTime.now();
+    final initial = isDeadline ? (_deadline ?? now) : (_dueDate ?? now);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: now,
+      lastDate: DateTime(now.year + 3),
+      builder: (ctx, child) => Theme(
+        data: Theme.of(ctx).copyWith(
+          colorScheme: ColorScheme.dark(
+            primary: _amber,
+            onPrimary: Colors.black,
+            surface: AppColors.bgDeep,
+            onSurface: Colors.white,
+          ),
+          dialogBackgroundColor: AppColors.bgDeep,
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      setState(() {
+        if (isDeadline) {
+          _deadline = picked;
+        } else {
+          _dueDate = picked;
+        }
+      });
+    }
+  }
+
+  /// Recommended daily savings to reach goal by deadline.
+  String _dailySavingsRecommendation() {
+    final amount = double.tryParse(_amountController.text.trim());
+    if (amount == null || amount <= 0 || _deadline == null) return '';
+    final now = DateTime.now();
+    final days = _deadline!.difference(DateTime(now.year, now.month, now.day)).inDays;
+    if (days <= 0) return '';
+    final daily = amount / days;
+    return '₱${daily.toStringAsFixed(2)}/day to reach goal';
+  }
+
+  void _submit() {
+    final name   = _nameController.text.trim();
+    final amount = double.tryParse(_amountController.text.trim());
+    bool valid   = true;
+
+    if (name.isEmpty) {
+      setState(() => _nameError = 'Enter a name for this expense');
+      valid = false;
+    }
+    if (amount == null || amount <= 0) {
+      setState(() => _amountError = 'Enter a valid amount');
+      valid = false;
+    }
+    if (!valid) return;
+
+    final now       = DateTime.now();
+    final dateLabel = _dueDate != null
+        ? '${_dueDate!.day}/${_dueDate!.month}/${_dueDate!.year}'
+        : '${now.day}/${now.month}/${now.year}';
+
+    final expense = WalletExpense(
+      id:        '${now.millisecondsSinceEpoch}',
+      name:      name,
+      amount:    amount!,
+      dateRange: dateLabel,
+      dueDate:   _deadline ?? _dueDate,
+      status:    WalletExpenseStatus.unpaid,
+      icon:      _category.icon,
+      iconColor: _category.color,
+      category:  _category,
+      deductFrom: _deductFrom,
+      savingNote: _noteController.text.trim().isEmpty
+          ? 'Big Budget Event'
+          : _noteController.text.trim(),
+    );
+
+    Navigator.pop(context);
+    widget.onAdd(expense);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final rec = _dailySavingsRecommendation();
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+      child: Container(
+        margin: EdgeInsets.fromLTRB(12, 0, 12, 24 + mq.padding.bottom),
+        decoration: BoxDecoration(
+          color: AppColors.bgDeep,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: _amber.withOpacity(0.25)),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4)),
+            BoxShadow(color: _amber.withOpacity(0.08), blurRadius: 40, spreadRadius: -4),
+          ],
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36, height: 4,
+                margin: const EdgeInsets.only(top: 12),
+                decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2)),
+              ),
+
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42, height: 42,
+                      decoration: BoxDecoration(
+                        color: _amber.withOpacity(0.14),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: _amber.withOpacity(0.3), width: 1.5),
+                      ),
+                      child: const Icon(Icons.bolt_rounded, color: _amber, size: 22),
+                    ),
+                    const SizedBox(width: 13),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Big Budget Event',
+                            style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                        Text('One-time large expense with savings goal',
+                            style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+                      ],
+                    ),
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: () => Navigator.pop(context),
+                      child: Container(
+                        width: 32, height: 32,
+                        decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
+                        child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 16),
+              Divider(height: 1, color: AppColors.text.withOpacity(0.07)),
+
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Name
+                    _FieldLabel(icon: Icons.label_rounded, label: 'Event Name'),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _nameController,
+                      style: TextStyle(color: AppColors.text, fontSize: 15),
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) { if (_nameError != null) setState(() => _nameError = null); },
+                      decoration: _inputDecoration(hint: 'e.g. School field trip, Tuition fee', accentColor: _amber, errorText: _nameError),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Amount
+                    _FieldLabel(icon: Icons.attach_money_rounded, label: 'Amount'),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _amountController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
+                      onChanged: (_) {
+                        if (_amountError != null) setState(() => _amountError = null);
+                        setState(() {}); // refresh recommendation
+                      },
+                      decoration: _inputDecoration(
+                        hint: 'e.g. 5000.00',
+                        accentColor: _amber,
+                        errorText: _amountError,
+                        prefix: Text('₱', style: TextStyle(color: _amber, fontSize: 16, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Category
+                    _FieldLabel(icon: Icons.category_rounded, label: 'Category'),
+                    const SizedBox(height: 8),
+                    _CategoryPicker(selected: _category, onChanged: (c) => setState(() => _category = c)),
+
+                    const SizedBox(height: 16),
+
+                    // Deduct from
+                    _FieldLabel(icon: Icons.account_balance_wallet_rounded, label: 'Deduct From'),
+                    const SizedBox(height: 8),
+                    _DeductFromPicker(selected: _deductFrom, onChanged: (d) => setState(() => _deductFrom = d)),
+
+                    const SizedBox(height: 16),
+
+                    // Deadline (savings goal)
+                    Row(
+                      children: [
+                        _FieldLabel(icon: Icons.flag_rounded, label: 'Goal Deadline'),
+                        const SizedBox(width: 6),
+                        Text('recommended', style: TextStyle(color: AppColors.text.withOpacity(0.25), fontSize: 10, fontStyle: FontStyle.italic)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: () => _pickDate(true),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: AppColors.text.withOpacity(0.05),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: _deadline != null ? _amber.withOpacity(0.5) : AppColors.text.withOpacity(0.10),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.flag_rounded, size: 16,
+                                color: _deadline != null ? _amber : AppColors.text.withOpacity(0.3)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _deadline != null
+                                        ? '${_deadline!.day}/${_deadline!.month}/${_deadline!.year}'
+                                        : 'Set savings goal deadline (optional)',
+                                    style: TextStyle(
+                                      color: _deadline != null ? AppColors.text : AppColors.text.withOpacity(0.3),
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  if (rec.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(rec,
+                                        style: TextStyle(color: _amber, fontSize: 11, fontWeight: FontWeight.w600)),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (_deadline != null)
+                              GestureDetector(
+                                onTap: () => setState(() { _deadline = null; }),
+                                child: Icon(Icons.close_rounded, size: 16, color: AppColors.text.withOpacity(0.35)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Note
+                    _FieldLabel(icon: Icons.notes_rounded, label: 'Note', optional: true),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _noteController,
+                      style: TextStyle(color: AppColors.text, fontSize: 14),
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: _inputDecoration(hint: 'e.g. Pay to registrar by Friday', accentColor: _amber),
+                    ),
+                  ],
+                ),
+              ),
+
+              Container(
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.text.withOpacity(0.07)))),
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                child: SizedBox(
+                  width: double.infinity, height: 50,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      gradient: const LinearGradient(colors: [Color(0xFFF5A623), Color(0xFFD48B0F)]),
+                      boxShadow: [BoxShadow(color: _amber.withOpacity(0.35), blurRadius: 16, offset: const Offset(0, 4))],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: _submit,
+                        child: const Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.bolt_rounded, color: Colors.white, size: 18),
+                              SizedBox(width: 7),
+                              Text('Add Big Budget Event',
+                                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration({
+    required String hint,
+    required Color accentColor,
+    String? errorText,
+    Widget? prefix,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 14, fontWeight: FontWeight.w500),
+      prefixIcon: prefix != null
+          ? Padding(padding: const EdgeInsets.only(left: 14, right: 8), child: prefix)
+          : null,
+      prefixIconConstraints: prefix != null ? const BoxConstraints(minWidth: 0, minHeight: 0) : null,
+      errorText: errorText,
+      errorStyle: const TextStyle(color: Color(0xFFE87070), fontSize: 11),
+      filled: true,
+      fillColor: AppColors.text.withOpacity(0.05),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: accentColor, width: 1.5)),
+      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+      focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// DeductFrom picker — horizontal chip row
+// ─────────────────────────────────────────────────────────────
+class _DeductFromPicker extends StatelessWidget {
+  final DeductFrom selected;
+  final ValueChanged<DeductFrom> onChanged;
+
+  const _DeductFromPicker({required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: DeductFrom.values.map((d) {
+          final isSel = d == selected;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: GestureDetector(
+              onTap: () => onChanged(d),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 130),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isSel ? d.color.withOpacity(0.18) : AppColors.text.withOpacity(0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isSel ? d.color.withOpacity(0.55) : AppColors.text.withOpacity(0.10),
+                    width: 1.2,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(d.icon, size: 14,
+                        color: isSel ? d.color : AppColors.text.withOpacity(0.4)),
+                    const SizedBox(width: 6),
+                    Text(d.label,
+                        style: TextStyle(
+                          color: isSel ? d.color : AppColors.text.withOpacity(0.5),
+                          fontSize: 12,
+                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                        )),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Category picker
+// ─────────────────────────────────────────────────────────────
+class _CategoryPicker extends StatelessWidget {
+  final WalletExpenseCategory selected;
+  final ValueChanged<WalletExpenseCategory> onChanged;
+
+  const _CategoryPicker({required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: WalletExpenseCategory.values.map((cat) {
+          final isSelected = cat == selected;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: GestureDetector(
+              onTap: () => onChanged(cat),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 130),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isSelected ? cat.color.withOpacity(0.18) : AppColors.text.withOpacity(0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isSelected ? cat.color.withOpacity(0.55) : AppColors.text.withOpacity(0.10),
+                    width: 1.2,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(cat.icon, size: 14,
+                        color: isSelected ? cat.color : AppColors.text.withOpacity(0.4)),
+                    const SizedBox(width: 6),
+                    Text(cat.label,
+                        style: TextStyle(
+                          color: isSelected ? cat.color : AppColors.text.withOpacity(0.5),
+                          fontSize: 12,
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                        )),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Field label
+// ─────────────────────────────────────────────────────────────
+class _FieldLabel extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool optional;
+
+  const _FieldLabel({required this.icon, required this.label, this.optional = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: AppColors.subtitle, size: 12),
+        const SizedBox(width: 5),
+        Text(label,
+            style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+        if (optional) ...[
+          const SizedBox(width: 6),
+          Text('optional', style: TextStyle(color: AppColors.text.withOpacity(0.25), fontSize: 10, fontStyle: FontStyle.italic)),
+        ],
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Pinned header
+// ─────────────────────────────────────────────────────────────
 class _WalletSheetHeader extends StatelessWidget {
   final double dailyAllowance;
   final double savings;
@@ -699,13 +1547,9 @@ class _WalletSheetHeader extends StatelessWidget {
       children: [
         Center(
           child: Container(
-            width: 40,
-            height: 4,
+            width: 40, height: 4,
             margin: const EdgeInsets.only(top: 12, bottom: 16),
-            decoration: BoxDecoration(
-              color: Colors.grey.withOpacity(0.3),
-              borderRadius: BorderRadius.circular(2),
-            ),
+            decoration: BoxDecoration(color: Colors.grey.withOpacity(0.3), borderRadius: BorderRadius.circular(2)),
           ),
         ),
 
@@ -714,38 +1558,23 @@ class _WalletSheetHeader extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Wallet',
-                style: TextStyle(
-                  color: AppColors.bg,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+              Text('Wallet', style: TextStyle(color: AppColors.bg, fontSize: 20, fontWeight: FontWeight.bold)),
               if (upcomingCount > 0)
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: AppColors.link.withOpacity(0.1),
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: Text(
-                    '$upcomingCount upcoming',
-                    style: TextStyle(
-                      color: AppColors.link,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  child: Text('$upcomingCount upcoming',
+                      style: TextStyle(color: AppColors.link, fontSize: 12, fontWeight: FontWeight.w600)),
                 ),
             ],
           ),
         ),
 
         const SizedBox(height: 4),
-        Divider(height: 1, indent: 20, endIndent: 20,
-            color: AppColors.lightFill),
+        Divider(height: 1, indent: 20, endIndent: 20, color: AppColors.lightFill),
         const SizedBox(height: 8),
 
         Padding(
@@ -764,9 +1593,7 @@ class _WalletSheetHeader extends StatelessWidget {
                 iconColor: const Color(0xFF3BBFA3),
                 label: 'Savings',
                 value: '₱${savings.toStringAsFixed(2)}',
-                onAction: onAddToSavings != null
-                    ? () => _showAddSavingsDialog(context)
-                    : null,
+                onAction: onAddToSavings != null ? () => _showAddSavingsDialog(context) : null,
               ),
               const SizedBox(width: 8),
               _CompactStat(
@@ -787,10 +1614,9 @@ class _WalletSheetHeader extends StatelessWidget {
   }
 }
 
-// ── Compact stat chip ─────────────────────────────────────────────────────────
-// Fixed height (82px) ensures all three cards are identical regardless of
-// whether showProgress adds a progress bar or not. The progress card
-// previously expanded taller than the other two.
+// ─────────────────────────────────────────────────────────────
+// Compact stat chip
+// ─────────────────────────────────────────────────────────────
 class _CompactStat extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
@@ -812,7 +1638,6 @@ class _CompactStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Derive a slightly more visible progress color based on budget usage.
     final Color barColor = progressValue >= 1.0
         ? const Color(0xFFE87070)
         : progressValue >= 0.8
@@ -823,79 +1648,50 @@ class _CompactStat extends StatelessWidget {
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            // AppColors.bg is navy in light mode, near-black in dark mode —
-            // both contrast well against the sheet's AppColors.text background.
-            color: AppColors.bg.withOpacity(0.08),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.bg.withOpacity(0.15)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // ── Label row ─────────────────────────────────
-              Row(
-                children: [
-                  Icon(icon, size: 11, color: iconColor),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        color: AppColors.bg.withOpacity(0.55),
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.1,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
-                  ),
-                  if (onAction != null)
-                    GestureDetector(
-                      onTap: onAction,
-                      child: Icon(Icons.add_circle_rounded,
-                          size: 14, color: iconColor),
-                    ),
-                ],
-              ),
-
-              const SizedBox(height: 6),
-
-              // ── Value ──────────────────────────────────────
-              Text(
-                value,
-                style: TextStyle(
-                  color: AppColors.bg,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                ),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-              ),
-
-              const SizedBox(height: 6),
-
-              // ── Bottom slot: same height in all three cards ─
-              SizedBox(
-                height: 4,
-                child: showProgress
-                    ? ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: progressValue.clamp(0.0, 1.0),
-                          minHeight: 4,
-                          backgroundColor: AppColors.bg.withOpacity(0.15),
-                          valueColor: AlwaysStoppedAnimation<Color>(barColor),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
-          ),
+        decoration: BoxDecoration(
+          color: AppColors.bg.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.bg.withOpacity(0.15)),
         ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 11, color: iconColor),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(label,
+                      style: TextStyle(color: AppColors.bg.withOpacity(0.55), fontSize: 9.5, fontWeight: FontWeight.w500, letterSpacing: 0.1),
+                      overflow: TextOverflow.ellipsis, maxLines: 1),
+                ),
+                if (onAction != null)
+                  GestureDetector(onTap: onAction, child: Icon(Icons.add_circle_rounded, size: 14, color: iconColor)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(value,
+                style: TextStyle(color: AppColors.bg, fontSize: 13, fontWeight: FontWeight.w700, height: 1.1),
+                overflow: TextOverflow.ellipsis, maxLines: 1),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 4,
+              child: showProgress
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        value: progressValue.clamp(0.0, 1.0),
+                        minHeight: 4,
+                        backgroundColor: AppColors.bg.withOpacity(0.15),
+                        valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -918,14 +1714,7 @@ class _SheetSectionHeader extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              color: AppColors.bg,
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          Text(title, style: TextStyle(color: AppColors.bg, fontSize: 17, fontWeight: FontWeight.bold)),
           if (action != null)
             action!
           else
@@ -946,10 +1735,8 @@ class _SheetSectionHeader extends StatelessWidget {
                     children: [
                       Icon(Icons.sort_rounded, size: 12, color: AppColors.icon),
                       const SizedBox(width: 4),
-                      Text(
-                        sortLabel ?? 'Sort',
-                        style: TextStyle(color: AppColors.icon, fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
+                      Text(sortLabel ?? 'Sort',
+                          style: TextStyle(color: AppColors.icon, fontSize: 11, fontWeight: FontWeight.w700)),
                       const SizedBox(width: 3),
                       Icon(Icons.keyboard_arrow_down_rounded, size: 12, color: AppColors.icon),
                     ],
@@ -964,22 +1751,19 @@ class _SheetSectionHeader extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Sort sheet — mirrors _ManageSheet from task_home_sheet (sort only)
+// Sort sheet
 // ─────────────────────────────────────────────────────────────
 class _WalletSortSheet extends StatelessWidget {
   final _WalletSortBy currentSort;
   final ValueChanged<_WalletSortBy> onSortChanged;
 
-  const _WalletSortSheet({
-    required this.currentSort,
-    required this.onSortChanged,
-  });
+  const _WalletSortSheet({required this.currentSort, required this.onSortChanged});
 
   static const _sorts = [
-    (_WalletSortBy.dueDate,  Icons.schedule_rounded,          'Due Date',  'Earliest first'),
-    (_WalletSortBy.amount,   Icons.attach_money_rounded,       'Amount',    'Highest first'),
-    (_WalletSortBy.status,   Icons.timelapse_rounded,          'Status',    'Overdue → Paid'),
-    (_WalletSortBy.category, Icons.label_rounded,              'Category',  'Food → Transport'),
+    (_WalletSortBy.dueDate,  Icons.schedule_rounded,    'Due Date',  'Earliest first'),
+    (_WalletSortBy.amount,   Icons.attach_money_rounded, 'Amount',    'Highest first'),
+    (_WalletSortBy.status,   Icons.timelapse_rounded,    'Status',    'Overdue → Paid'),
+    (_WalletSortBy.category, Icons.label_rounded,        'Category',  'A → Z'),
   ];
 
   @override
@@ -998,17 +1782,8 @@ class _WalletSortSheet extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
-            Container(
-              width: 36, height: 4,
-              margin: const EdgeInsets.only(top: 14, bottom: 18),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.18),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-
-            // Header
+            Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 14, bottom: 18),
+                decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 22),
               child: Row(children: [
@@ -1028,21 +1803,14 @@ class _WalletSortSheet extends StatelessWidget {
                 ]),
               ]),
             ),
-
             const SizedBox(height: 16),
             Divider(color: Colors.white.withOpacity(0.07), thickness: 1, indent: 22, endIndent: 22),
             const SizedBox(height: 6),
-
-            // Sort by label
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 2, 22, 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('SORT BY', style: TextStyle(color: Colors.white.withOpacity(0.28), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
-              ),
+              child: Align(alignment: Alignment.centerLeft,
+                child: Text('SORT BY', style: TextStyle(color: Colors.white.withOpacity(0.28), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.2))),
             ),
-
-            // Sort options
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 22),
               child: Column(
@@ -1050,12 +1818,8 @@ class _WalletSortSheet extends StatelessWidget {
                   final selected = s.$1 == currentSort;
                   const c = Color(0xFF3BBFA3);
                   return _WalletSortRow(
-                    icon: s.$2,
-                    iconColor: selected ? c : Colors.white.withOpacity(0.4),
-                    label: s.$3,
-                    subtitle: s.$4,
-                    selected: selected,
-                    accentColor: c,
+                    icon: s.$2, iconColor: selected ? c : Colors.white.withOpacity(0.4),
+                    label: s.$3, subtitle: s.$4, selected: selected, accentColor: c,
                     onTap: () => onSortChanged(s.$1),
                   );
                 }).toList(),
@@ -1068,33 +1832,16 @@ class _WalletSortSheet extends StatelessWidget {
   }
 }
 
-// ── Single sort row ───────────────────────────────────────────
 class _WalletSortRow extends StatefulWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String subtitle;
-  final bool selected;
-  final Color accentColor;
-  final VoidCallback? onTap;
-
-  const _WalletSortRow({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.subtitle,
-    required this.selected,
-    required this.accentColor,
-    this.onTap,
-  });
-
-  @override
-  State<_WalletSortRow> createState() => _WalletSortRowState();
+  final IconData icon; final Color iconColor; final String label; final String subtitle;
+  final bool selected; final Color accentColor; final VoidCallback? onTap;
+  const _WalletSortRow({required this.icon, required this.iconColor, required this.label,
+      required this.subtitle, required this.selected, required this.accentColor, this.onTap});
+  @override State<_WalletSortRow> createState() => _WalletSortRowState();
 }
 
 class _WalletSortRowState extends State<_WalletSortRow> {
   bool _pressed = false;
-
   @override
   Widget build(BuildContext context) {
     final c = widget.accentColor;
@@ -1110,35 +1857,21 @@ class _WalletSortRowState extends State<_WalletSortRow> {
         decoration: BoxDecoration(
           color: active ? c.withOpacity(0.10) : Colors.white.withOpacity(0.04),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: active ? c.withOpacity(0.45) : Colors.white.withOpacity(0.07),
-            width: 1.2,
-          ),
+          border: Border.all(color: active ? c.withOpacity(0.45) : Colors.white.withOpacity(0.07), width: 1.2),
         ),
         child: Row(children: [
-          Container(
-            width: 38, height: 38,
-            decoration: BoxDecoration(
-              color: widget.iconColor.withOpacity(active ? 0.18 : 0.10),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(widget.icon, color: widget.iconColor, size: 18),
-          ),
+          Container(width: 38, height: 38,
+            decoration: BoxDecoration(color: widget.iconColor.withOpacity(active ? 0.18 : 0.10), borderRadius: BorderRadius.circular(10)),
+            child: Icon(widget.icon, color: widget.iconColor, size: 18)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(widget.label, style: TextStyle(
-              color: Colors.white,
-              fontSize: 14, fontWeight: FontWeight.w600,
-            )),
+            Text(widget.label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
             Text(widget.subtitle, style: TextStyle(color: Colors.white.withOpacity(0.35), fontSize: 11)),
           ])),
           if (widget.selected)
-            Container(
-              width: 22, height: 22,
-              decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-              child: const Icon(Icons.check_rounded, color: Colors.white, size: 14),
-            )
+            Container(width: 22, height: 22, decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+              child: const Icon(Icons.check_rounded, color: Colors.white, size: 14))
           else
             Icon(Icons.chevron_right_rounded, color: Colors.white.withOpacity(0.18), size: 18),
         ]),
@@ -1148,12 +1881,11 @@ class _WalletSortRowState extends State<_WalletSortRow> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Empty state — inside white sheet
+// Empty state (inside sheet)
 // ─────────────────────────────────────────────────────────────
 class _SheetEmptyState extends StatelessWidget {
   final IconData icon;
   final String message;
-
   const _SheetEmptyState({required this.icon, required this.message});
 
   @override
@@ -1166,11 +1898,7 @@ class _SheetEmptyState extends StatelessWidget {
           children: [
             Icon(icon, size: 36, color: AppColors.bg.withOpacity(0.1)),
             const SizedBox(height: 8),
-            Text(
-              message,
-              style: TextStyle(
-                  color: AppColors.bg.withOpacity(0.3), fontSize: 13),
-            ),
+            Text(message, style: TextStyle(color: AppColors.bg.withOpacity(0.3), fontSize: 13)),
           ],
         ),
       ),
@@ -1180,24 +1908,15 @@ class _SheetEmptyState extends StatelessWidget {
 
 // ─────────────────────────────────────────────────────────────
 // Expense item row
-// Long-press → bottom sheet with "Mark Paid / Mark Unpaid / Delete"
-// ─────────────────────────────────────────────────────────────
-// ─────────────────────────────────────────────────────────────
-// Expense item — tappable row, opens detail sheet
 // ─────────────────────────────────────────────────────────────
 class _ExpenseItem extends StatefulWidget {
   final WalletExpense expense;
   final VoidCallback? onTogglePaid;
   final VoidCallback? onDelete;
 
-  const _ExpenseItem({
-    required this.expense,
-    this.onTogglePaid,
-    this.onDelete,
-  });
+  const _ExpenseItem({required this.expense, this.onTogglePaid, this.onDelete});
 
-  @override
-  State<_ExpenseItem> createState() => _ExpenseItemState();
+  @override State<_ExpenseItem> createState() => _ExpenseItemState();
 }
 
 class _ExpenseItemState extends State<_ExpenseItem> {
@@ -1248,17 +1967,12 @@ class _ExpenseItemState extends State<_ExpenseItem> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Icon circle
               Container(
                 width: 34, height: 34,
-                decoration: BoxDecoration(
-                  color: e.iconColor.withOpacity(0.12),
-                  shape: BoxShape.circle,
-                ),
+                decoration: BoxDecoration(color: e.iconColor.withOpacity(0.12), shape: BoxShape.circle),
                 child: Icon(e.icon, color: e.iconColor, size: 17),
               ),
               const SizedBox(width: 12),
-              // Content
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1267,12 +1981,9 @@ class _ExpenseItemState extends State<_ExpenseItem> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
-                          child: Text(
-                            e.name,
-                            style: TextStyle(
-                              color: AppColors.bg, fontSize: 14, fontWeight: FontWeight.bold),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: Text(e.name,
+                              style: TextStyle(color: AppColors.bg, fontSize: 14, fontWeight: FontWeight.bold),
+                              overflow: TextOverflow.ellipsis),
                         ),
                         const SizedBox(width: 8),
                         Container(
@@ -1282,40 +1993,47 @@ class _ExpenseItemState extends State<_ExpenseItem> {
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(color: _badgeColor.withOpacity(0.3)),
                           ),
-                          child: Text(
-                            _badgeLabel,
-                            style: TextStyle(
-                              color: _badgeColor, fontSize: 10, fontWeight: FontWeight.w600),
-                          ),
+                          child: Text(_badgeLabel, style: TextStyle(color: _badgeColor, fontSize: 10, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        Text(
-                          '₱${e.amount.toStringAsFixed(2)}',
-                          style: TextStyle(
-                            color: AppColors.bg, fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
+                        Text('₱${e.amount.toStringAsFixed(2)}',
+                            style: TextStyle(color: AppColors.bg, fontSize: 13, fontWeight: FontWeight.w600)),
                         if (e.savingNote != null) ...[
-                          Text(' – ',
-                              style: TextStyle(color: AppColors.icon, fontSize: 12)),
-                          Text(e.savingNote!,
-                              style: TextStyle(
-                                color: AppColors.icon, fontSize: 11)),
+                          Text(' – ', style: TextStyle(color: AppColors.icon, fontSize: 12)),
+                          Text(e.savingNote!, style: TextStyle(color: AppColors.icon, fontSize: 11)),
                         ],
                       ],
                     ),
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        Icon(Icons.access_time_rounded,
-                            size: 11, color: AppColors.icon),
+                        Icon(Icons.access_time_rounded, size: 11, color: AppColors.icon),
                         const SizedBox(width: 3),
-                        Text(e.dateRange,
-                            style: TextStyle(
-                                color: AppColors.icon, fontSize: 11)),
+                        Text(e.dateRange, style: TextStyle(color: AppColors.icon, fontSize: 11)),
+                        // Deduct-from badge
+                        if (e.deductFrom != DeductFrom.doNotDeduct) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: e.deductFrom.color.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(e.deductFrom.icon, size: 8, color: e.deductFrom.color),
+                                const SizedBox(width: 3),
+                                Text(e.deductFrom.label,
+                                    style: TextStyle(color: e.deductFrom.color, fontSize: 9, fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                     Divider(height: 16, color: AppColors.lightFill),
@@ -1331,21 +2049,16 @@ class _ExpenseItemState extends State<_ExpenseItem> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Expense detail sheet — mirrors TaskDetailSheet style
+// Expense detail sheet
 // ─────────────────────────────────────────────────────────────
 class _ExpenseDetailSheet extends StatefulWidget {
   final WalletExpense expense;
   final VoidCallback? onTogglePaid;
   final VoidCallback? onDelete;
 
-  const _ExpenseDetailSheet({
-    required this.expense,
-    this.onTogglePaid,
-    this.onDelete,
-  });
+  const _ExpenseDetailSheet({required this.expense, this.onTogglePaid, this.onDelete});
 
-  @override
-  State<_ExpenseDetailSheet> createState() => _ExpenseDetailSheetState();
+  @override State<_ExpenseDetailSheet> createState() => _ExpenseDetailSheetState();
 }
 
 class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
@@ -1358,7 +2071,6 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
   }
 
   Color get _catColor => widget.expense.category.color;
-
   Color get _statusColor {
     switch (_status) {
       case WalletExpenseStatus.overdue: return const Color(0xFFE87070);
@@ -1366,7 +2078,6 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
       case WalletExpenseStatus.paid:    return const Color(0xFF3BBFA3);
     }
   }
-
   IconData get _statusIcon {
     switch (_status) {
       case WalletExpenseStatus.overdue: return Icons.warning_amber_rounded;
@@ -1374,7 +2085,6 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
       case WalletExpenseStatus.paid:    return Icons.check_circle_rounded;
     }
   }
-
   String get _statusLabel {
     switch (_status) {
       case WalletExpenseStatus.overdue: return 'Overdue';
@@ -1391,7 +2101,6 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
         current: _status,
         onSelected: (s) {
           Navigator.pop(context);
-          // Only toggle if the status actually changes
           if (s != _status) {
             widget.onTogglePaid?.call();
             setState(() => _status = s);
@@ -1411,39 +2120,25 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
           color: AppColors.bgDeep,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(color: Colors.white.withOpacity(0.08)),
-          boxShadow: [BoxShadow(
-              color: Colors.black.withOpacity(0.4), blurRadius: 40,
-              offset: const Offset(0, -4))],
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 40, offset: const Offset(0, -4))],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 36, height: 4,
-              margin: const EdgeInsets.only(top: 14, bottom: 20),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.18),
-                borderRadius: BorderRadius.circular(2)),
-            ),
+            Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 14, bottom: 20),
+                decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
             Container(
               width: 52, height: 52,
               decoration: BoxDecoration(
-                color: const Color(0xFFE87070).withOpacity(0.12),
-                shape: BoxShape.circle,
-                border: Border.all(
-                    color: const Color(0xFFE87070).withOpacity(0.3), width: 1.5),
+                color: const Color(0xFFE87070).withOpacity(0.12), shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFFE87070).withOpacity(0.3), width: 1.5),
               ),
-              child: const Icon(Icons.delete_outline_rounded,
-                  color: Color(0xFFE87070), size: 26),
+              child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE87070), size: 26),
             ),
             const SizedBox(height: 14),
-            const Text('Remove Expense?',
-                style: TextStyle(
-                    color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            const Text('Remove Expense?', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
-            Text('This cannot be undone',
-                style: TextStyle(
-                    color: Colors.white.withOpacity(0.4), fontSize: 13)),
+            Text('This cannot be undone', style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 13)),
             const SizedBox(height: 24),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -1451,44 +2146,20 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
                 Expanded(
                   child: GestureDetector(
                     onTap: () => Navigator.pop(confirmCtx),
-                    child: Container(
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.07),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white.withOpacity(0.1)),
-                      ),
-                      child: const Center(
-                        child: Text('Cancel',
-                            style: TextStyle(
-                                color: Colors.white, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
+                    child: Container(height: 46,
+                      decoration: BoxDecoration(color: Colors.white.withOpacity(0.07), borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white.withOpacity(0.1))),
+                      child: const Center(child: Text('Cancel', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)))),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: GestureDetector(
-                    onTap: () {
-                      widget.onDelete?.call();
-                      Navigator.pop(confirmCtx);
-                      Navigator.pop(context);
-                    },
-                    child: Container(
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE87070).withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: const Color(0xFFE87070).withOpacity(0.4)),
-                      ),
-                      child: const Center(
-                        child: Text('Delete',
-                            style: TextStyle(
-                                color: Color(0xFFE87070),
-                                fontWeight: FontWeight.bold)),
-                      ),
-                    ),
+                    onTap: () { widget.onDelete?.call(); Navigator.pop(confirmCtx); Navigator.pop(context); },
+                    child: Container(height: 46,
+                      decoration: BoxDecoration(color: const Color(0xFFE87070).withOpacity(0.15), borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE87070).withOpacity(0.4))),
+                      child: const Center(child: Text('Delete', style: TextStyle(color: Color(0xFFE87070), fontWeight: FontWeight.bold)))),
                   ),
                 ),
               ]),
@@ -1502,8 +2173,8 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final e = widget.expense;
-    final bottomPad = MediaQuery.of(context).viewInsets.bottom +
-        MediaQuery.of(context).padding.bottom;
+    final bottomPad = MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom;
+    final df = e.deductFrom;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
@@ -1512,192 +2183,107 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
         borderRadius: BorderRadius.circular(26),
         border: Border.all(color: _catColor.withOpacity(0.25), width: 1),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.45),
-              blurRadius: 32, offset: const Offset(0, -8)),
-          BoxShadow(color: _catColor.withOpacity(0.08),
-              blurRadius: 40, spreadRadius: -4),
+          BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 32, offset: const Offset(0, -8)),
+          BoxShadow(color: _catColor.withOpacity(0.08), blurRadius: 40, spreadRadius: -4),
         ],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const SizedBox(height: 12),
-          Center(
-            child: Container(
-              width: 38, height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.18),
-                borderRadius: BorderRadius.circular(2)),
-            ),
-          ),
+          Center(child: Container(width: 38, height: 4, decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2)))),
           const SizedBox(height: 18),
           ConstrainedBox(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.72),
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.72),
             child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(22, 0, 22, 24 + bottomPad),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Header row: category chip + delete + close
                   Row(
                     children: [
-                      // Category chip
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: _catColor.withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                              color: _catColor.withOpacity(0.4), width: 1),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(e.category.icon, size: 11, color: _catColor),
-                            const SizedBox(width: 6),
-                            Text(e.category.label,
-                                style: TextStyle(
-                                    color: _catColor,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.2)),
-                          ],
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                        decoration: BoxDecoration(color: _catColor.withOpacity(0.18), borderRadius: BorderRadius.circular(20), border: Border.all(color: _catColor.withOpacity(0.4), width: 1)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(e.category.icon, size: 11, color: _catColor),
+                          const SizedBox(width: 6),
+                          Text(e.category.label, style: TextStyle(color: _catColor, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+                        ]),
                       ),
+                      const SizedBox(width: 8),
+                      // Deduct-from badge
+                      if (df != DeductFrom.doNotDeduct)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(color: df.color.withOpacity(0.12), borderRadius: BorderRadius.circular(20), border: Border.all(color: df.color.withOpacity(0.3))),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(df.icon, size: 11, color: df.color),
+                            const SizedBox(width: 5),
+                            Text('from ${df.label}', style: TextStyle(color: df.color, fontSize: 10.5, fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
                       const Spacer(),
                       if (widget.onDelete != null)
                         GestureDetector(
                           onTap: () => _confirmDelete(context),
-                          child: Container(
-                            width: 32, height: 32,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFE05C5C).withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                  color: const Color(0xFFE05C5C)
-                                      .withOpacity(0.25)),
-                            ),
-                            child: const Icon(Icons.delete_outline_rounded,
-                                color: Color(0xFFE05C5C), size: 16),
-                          ),
+                          child: Container(width: 32, height: 32,
+                            decoration: BoxDecoration(color: const Color(0xFFE05C5C).withOpacity(0.12), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE05C5C).withOpacity(0.25))),
+                            child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE05C5C), size: 16)),
                         ),
                       const SizedBox(width: 8),
                       GestureDetector(
                         onTap: () => Navigator.pop(context),
-                        child: Container(
-                          width: 30, height: 30,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.08),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: Colors.white.withOpacity(0.1)),
-                          ),
-                          child: Icon(Icons.close_rounded,
-                              size: 16,
-                              color: Colors.white.withOpacity(0.55)),
-                        ),
+                        child: Container(width: 30, height: 30,
+                          decoration: BoxDecoration(color: Colors.white.withOpacity(0.08), shape: BoxShape.circle, border: Border.all(color: Colors.white.withOpacity(0.1))),
+                          child: Icon(Icons.close_rounded, size: 16, color: Colors.white.withOpacity(0.55))),
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 16),
-
-                  // Name
-                  Text(e.name,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          height: 1.2)),
-
+                  Text(e.name, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800, height: 1.2)),
                   if (e.savingNote != null) ...[
                     const SizedBox(height: 6),
                     Row(children: [
-                      Icon(Icons.notes_rounded,
-                          size: 13, color: Colors.white.withOpacity(0.4)),
+                      Icon(Icons.notes_rounded, size: 13, color: Colors.white.withOpacity(0.4)),
                       const SizedBox(width: 5),
-                      Text(e.savingNote!,
-                          style: TextStyle(
-                              color: Colors.white.withOpacity(0.55),
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500)),
+                      Text(e.savingNote!, style: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 12.5, fontWeight: FontWeight.w500)),
                     ]),
                   ],
-
                   const SizedBox(height: 20),
-
-                  // Status toggle — opens picker
                   if (widget.onTogglePaid != null)
                     GestureDetector(
                       onTap: () => _openStatusPicker(context),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 220),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 11),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                         decoration: BoxDecoration(
-                          color: _statusColor.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: _statusColor.withOpacity(0.35), width: 1),
+                          color: _statusColor.withOpacity(0.1), borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: _statusColor.withOpacity(0.35), width: 1),
                         ),
                         child: Row(
                           children: [
                             Icon(_statusIcon, color: _statusColor, size: 18),
                             const SizedBox(width: 10),
-                            Text(_statusLabel,
-                                style: TextStyle(
-                                    color: _statusColor,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700)),
+                            Text(_statusLabel, style: TextStyle(color: _statusColor, fontSize: 13.5, fontWeight: FontWeight.w700)),
                             const Spacer(),
-                            Text(
-                              _status == WalletExpenseStatus.overdue
-                                  ? 'Mark as paid'
-                                  : 'Tap to change',
-                              style: TextStyle(
-                                  color: _statusColor.withOpacity(0.5),
-                                  fontSize: 10.5),
-                            ),
+                            Text(_status == WalletExpenseStatus.overdue ? 'Mark as paid' : 'Tap to change',
+                                style: TextStyle(color: _statusColor.withOpacity(0.5), fontSize: 10.5)),
                             const SizedBox(width: 4),
-                            Icon(Icons.chevron_right_rounded,
-                                color: _statusColor.withOpacity(0.5), size: 14),
+                            Icon(Icons.chevron_right_rounded, color: _statusColor.withOpacity(0.5), size: 14),
                           ],
                         ),
                       ),
                     ),
-
                   const SizedBox(height: 16),
-
-                  // Info grid
                   _ExpenseInfoGrid(children: [
-                    _ExpenseInfoTile(
-                      icon: Icons.attach_money_rounded,
-                      label: 'Amount',
-                      value: '₱${e.amount.toStringAsFixed(2)}',
-                      color: _catColor,
-                    ),
-                    _ExpenseInfoTile(
-                      icon: Icons.category_rounded,
-                      label: 'Category',
-                      value: e.category.label,
-                      color: _catColor,
-                    ),
-                    _ExpenseInfoTile(
-                      icon: Icons.access_time_rounded,
-                      label: 'Date',
-                      value: e.dateRange,
-                      color: AppColors.icon,
-                    ),
+                    _ExpenseInfoTile(icon: Icons.attach_money_rounded, label: 'Amount', value: '₱${e.amount.toStringAsFixed(2)}', color: _catColor),
+                    _ExpenseInfoTile(icon: Icons.category_rounded, label: 'Category', value: e.category.label, color: _catColor),
+                    _ExpenseInfoTile(icon: Icons.access_time_rounded, label: 'Date', value: e.dateRange, color: AppColors.icon),
+                    _ExpenseInfoTile(icon: df.icon, label: 'Deducted From', value: df.label, color: df.color),
                     if (e.paidAt != null)
-                      _ExpenseInfoTile(
-                        icon: Icons.check_circle_outline_rounded,
-                        label: 'Paid On',
-                        value:
-                            '${e.paidAt!.day}/${e.paidAt!.month}/${e.paidAt!.year}',
-                        color: const Color(0xFF3BBFA3),
-                      ),
+                      _ExpenseInfoTile(icon: Icons.check_circle_outline_rounded, label: 'Paid On',
+                          value: '${e.paidAt!.day}/${e.paidAt!.month}/${e.paidAt!.year}', color: const Color(0xFF3BBFA3)),
                   ]),
                 ],
               ),
@@ -1710,16 +2296,13 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Payment status picker sheet
+// Payment status picker
 // ─────────────────────────────────────────────────────────────
 class _PaymentStatusPickerSheet extends StatelessWidget {
   final WalletExpenseStatus current;
   final ValueChanged<WalletExpenseStatus> onSelected;
 
-  const _PaymentStatusPickerSheet({
-    required this.current,
-    required this.onSelected,
-  });
+  const _PaymentStatusPickerSheet({required this.current, required this.onSelected});
 
   static const _label = {
     WalletExpenseStatus.unpaid:  'Unpaid',
@@ -1747,64 +2330,31 @@ class _PaymentStatusPickerSheet extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
       decoration: BoxDecoration(
-        color: AppColors.bgDeep,
-        borderRadius: BorderRadius.circular(28),
+        color: AppColors.bgDeep, borderRadius: BorderRadius.circular(28),
         border: Border.all(color: Colors.white.withOpacity(0.08)),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.4),
-              blurRadius: 40, offset: const Offset(0, -4))
-        ],
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 40, offset: const Offset(0, -4))],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 36, height: 4,
-            margin: const EdgeInsets.only(top: 14, bottom: 18),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.18),
-              borderRadius: BorderRadius.circular(2)),
-          ),
+          Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 14, bottom: 18),
+              decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 22),
-            child: Row(
-              children: [
-                Container(
-                  width: 42, height: 42,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF3BBFA3).withOpacity(0.14),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                        color: const Color(0xFF3BBFA3).withOpacity(0.3),
-                        width: 1.5),
-                  ),
-                  child: const Icon(Icons.swap_horiz_rounded,
-                      color: Color(0xFF3BBFA3), size: 22),
-                ),
-                const SizedBox(width: 13),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Update Payment Status',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold)),
-                    Text('Mark as paid once you\'ve settled it',
-                        style: TextStyle(
-                            color: Colors.white.withOpacity(0.4),
-                            fontSize: 12)),
-                  ],
-                ),
-              ],
-            ),
+            child: Row(children: [
+              Container(width: 42, height: 42,
+                decoration: BoxDecoration(color: const Color(0xFF3BBFA3).withOpacity(0.14), shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFF3BBFA3).withOpacity(0.3), width: 1.5)),
+                child: const Icon(Icons.swap_horiz_rounded, color: Color(0xFF3BBFA3), size: 22)),
+              const SizedBox(width: 13),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Update Payment Status', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                Text('Mark as paid once you\'ve settled it', style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12)),
+              ]),
+            ]),
           ),
           const SizedBox(height: 16),
-          Divider(
-              color: Colors.white.withOpacity(0.07),
-              thickness: 1,
-              indent: 22,
-              endIndent: 22),
+          Divider(color: Colors.white.withOpacity(0.07), thickness: 1, indent: 22, endIndent: 22),
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 22),
@@ -1813,12 +2363,8 @@ class _PaymentStatusPickerSheet extends StatelessWidget {
                 final isCurrent = s == current;
                 final c = _color[s]!;
                 return _PaymentStatusCard(
-                  icon: _icon[s]!,
-                  iconColor: c,
-                  label: _label[s]!,
-                  description: _desc[s]!,
-                  selected: isCurrent,
-                  onTap: () => onSelected(s),
+                  icon: _icon[s]!, iconColor: c, label: _label[s]!,
+                  description: _desc[s]!, selected: isCurrent, onTap: () => onSelected(s),
                 );
               }).toList(),
             ),
@@ -1830,104 +2376,55 @@ class _PaymentStatusPickerSheet extends StatelessWidget {
 }
 
 class _PaymentStatusCard extends StatefulWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String description;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PaymentStatusCard({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.description,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  State<_PaymentStatusCard> createState() => _PaymentStatusCardState();
+  final IconData icon; final Color iconColor; final String label;
+  final String description; final bool selected; final VoidCallback onTap;
+  const _PaymentStatusCard({required this.icon, required this.iconColor, required this.label,
+      required this.description, required this.selected, required this.onTap});
+  @override State<_PaymentStatusCard> createState() => _PaymentStatusCardState();
 }
 
 class _PaymentStatusCardState extends State<_PaymentStatusCard> {
   bool _pressed = false;
-
   @override
   Widget build(BuildContext context) {
     final c = widget.iconColor;
     return GestureDetector(
       onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        widget.onTap();
-      },
+      onTapUp: (_) { setState(() => _pressed = false); widget.onTap(); },
       onTapCancel: () => setState(() => _pressed = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 130),
         margin: const EdgeInsets.only(bottom: 9),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: (_pressed || widget.selected)
-              ? c.withOpacity(0.12)
-              : Colors.white.withOpacity(0.04),
+          color: (_pressed || widget.selected) ? c.withOpacity(0.12) : Colors.white.withOpacity(0.04),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: (_pressed || widget.selected)
-                ? c.withOpacity(0.55)
-                : Colors.white.withOpacity(0.08),
-            width: 1.3,
-          ),
+          border: Border.all(color: (_pressed || widget.selected) ? c.withOpacity(0.55) : Colors.white.withOpacity(0.08), width: 1.3),
         ),
-        child: Row(
-          children: [
-            Container(
-              width: 46, height: 46,
-              decoration: BoxDecoration(
-                color: c.withOpacity(0.13),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: c.withOpacity(0.25), width: 1.2),
-              ),
-              child: Icon(widget.icon, color: c, size: 22),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(widget.label,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 3),
-                  Text(widget.description,
-                      style: TextStyle(
-                          color: Colors.white.withOpacity(0.37),
-                          fontSize: 12)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (widget.selected)
-              Container(
-                width: 22, height: 22,
-                decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-                child: const Icon(Icons.check_rounded,
-                    color: Colors.white, size: 14),
-              )
-            else
-              Icon(Icons.chevron_right_rounded,
-                  color: Colors.white.withOpacity(0.2), size: 20),
-          ],
-        ),
+        child: Row(children: [
+          Container(width: 46, height: 46,
+            decoration: BoxDecoration(color: c.withOpacity(0.13), borderRadius: BorderRadius.circular(13), border: Border.all(color: c.withOpacity(0.25), width: 1.2)),
+            child: Icon(widget.icon, color: c, size: 22)),
+          const SizedBox(width: 13),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(widget.label, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 3),
+            Text(widget.description, style: TextStyle(color: Colors.white.withOpacity(0.37), fontSize: 12)),
+          ])),
+          const SizedBox(width: 6),
+          if (widget.selected)
+            Container(width: 22, height: 22, decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+              child: const Icon(Icons.check_rounded, color: Colors.white, size: 14))
+          else
+            Icon(Icons.chevron_right_rounded, color: Colors.white.withOpacity(0.2), size: 20),
+        ]),
       ),
     );
   }
 }
 
 // ─────────────────────────────────────────────────────────────
-// Info grid helpers (for expense detail sheet)
+// Info grid helpers
 // ─────────────────────────────────────────────────────────────
 class _ExpenseInfoGrid extends StatelessWidget {
   final List<Widget> children;
@@ -1940,10 +2437,7 @@ class _ExpenseInfoGrid extends StatelessWidget {
       rows.add(Row(children: [
         Expanded(child: children[i]),
         const SizedBox(width: 10),
-        Expanded(
-            child: i + 1 < children.length
-                ? children[i + 1]
-                : const SizedBox.shrink()),
+        Expanded(child: i + 1 < children.length ? children[i + 1] : const SizedBox.shrink()),
       ]));
       if (i + 2 < children.length) rows.add(const SizedBox(height: 10));
     }
@@ -1952,85 +2446,53 @@ class _ExpenseInfoGrid extends StatelessWidget {
 }
 
 class _ExpenseInfoTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-
-  const _ExpenseInfoTile({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.color,
-  });
+  final IconData icon; final String label; final String value; final Color color;
+  const _ExpenseInfoTile({required this.icon, required this.label, required this.value, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(12),
+        color: Colors.white.withOpacity(0.05), borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.white.withOpacity(0.08), width: 0.5),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Icon(icon, color: color, size: 13),
-            const SizedBox(width: 5),
-            Text(label.toUpperCase(),
-                style: TextStyle(
-                    color: color.withOpacity(0.65),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8)),
-          ]),
-          const SizedBox(height: 5),
-          Text(value,
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3)),
-        ],
-      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(icon, color: color, size: 13),
+          const SizedBox(width: 5),
+          Text(label.toUpperCase(), style: TextStyle(color: color.withOpacity(0.65), fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+        ]),
+        const SizedBox(height: 5),
+        Text(value, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.3)),
+      ]),
     );
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+// Savings log item
+// ─────────────────────────────────────────────────────────────
 class _SavingsLogItem extends StatelessWidget {
   final SavingsEntry entry;
-
   const _SavingsLogItem({required this.entry});
 
   @override
   Widget build(BuildContext context) {
-    final dateStr =
-        '${entry.date.day}/${entry.date.month}/${entry.date.year}';
+    final dateStr = '${entry.date.day}/${entry.date.month}/${entry.date.year}';
     final isWithdrawal = entry.amount < 0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: Row(
         children: [
           Container(
-            width: 34,
-            height: 34,
+            width: 34, height: 34,
             decoration: BoxDecoration(
-              color: isWithdrawal
-                  ? const Color(0xFF9B88E8).withOpacity(0.12)
-                  : const Color(0xFF3BBFA3).withOpacity(0.12),
+              color: isWithdrawal ? const Color(0xFF9B88E8).withOpacity(0.12) : const Color(0xFF3BBFA3).withOpacity(0.12),
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              isWithdrawal
-                  ? Icons.arrow_circle_down_rounded
-                  : Icons.savings_rounded,
-              color: isWithdrawal
-                  ? const Color(0xFF9B88E8)
-                  : const Color(0xFF3BBFA3),
-              size: 17,
-            ),
+            child: Icon(isWithdrawal ? Icons.arrow_circle_down_rounded : Icons.savings_rounded,
+                color: isWithdrawal ? const Color(0xFF9B88E8) : const Color(0xFF3BBFA3), size: 17),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -2040,39 +2502,23 @@ class _SavingsLogItem extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      entry.note ?? (isWithdrawal ? 'Withdrawal' : 'Savings'),
-                      style: TextStyle(
-                        color: AppColors.bg,
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    Text(entry.note ?? (isWithdrawal ? 'Withdrawal' : 'Savings'),
+                        style: TextStyle(color: AppColors.bg, fontSize: 14, fontWeight: FontWeight.bold)),
                     Text(
                       '${isWithdrawal ? "–" : "+"}₱${entry.amount.abs().toStringAsFixed(2)}',
                       style: TextStyle(
-                        color: isWithdrawal
-                            ? const Color(0xFF9B88E8)
-                            : const Color(0xFF3BBFA3),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                        color: isWithdrawal ? const Color(0xFF9B88E8) : const Color(0xFF3BBFA3),
+                        fontSize: 13, fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Icon(Icons.access_time_rounded,
-                        size: 11, color: AppColors.icon),
-                    const SizedBox(width: 3),
-                    Text(
-                      dateStr,
-                      style: TextStyle(
-                          color: AppColors.icon, fontSize: 11),
-                    ),
-                  ],
-                ),
+                Row(children: [
+                  Icon(Icons.access_time_rounded, size: 11, color: AppColors.icon),
+                  const SizedBox(width: 3),
+                  Text(dateStr, style: TextStyle(color: AppColors.icon, fontSize: 11)),
+                ]),
                 Divider(height: 16, color: AppColors.lightFill),
               ],
             ),
@@ -2084,19 +2530,12 @@ class _SavingsLogItem extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Internal extension: store index tag
-// WalletScreen stamps each expense with its original list index
-// before passing filtered sub-lists to WalletSheet, so the
-// callbacks can address the right item in WalletStore.expenses.
+// IndexedExpense wrapper
 // ─────────────────────────────────────────────────────────────
 extension WalletExpenseIndexed on WalletExpense {
-  // Carried as a transient field via _IndexedExpense wrapper below.
-  int? get _storeIndex => null; // default; overridden by _IndexedExpense
+  int? get _storeIndex => null;
 }
 
-/// Lightweight wrapper that tags a [WalletExpense] with its position
-/// in [WalletStore.expenses] so filtered sheet lists can still call
-/// the right store index.
 class IndexedExpense extends WalletExpense {
   final int storeIndex;
 
@@ -2115,20 +2554,21 @@ class IndexedExpense extends WalletExpense {
           category:  expense.category,
           taskId:    expense.taskId,
           eventId:   expense.eventId,
+          deductFrom: expense.deductFrom,
+          customBudgetKey: expense.customBudgetKey,
         );
 
   @override
   int? get _storeIndex => storeIndex;
 }
+
 // ─────────────────────────────────────────────────────────────
 // Add Savings sheet
 // ─────────────────────────────────────────────────────────────
 class _AddSavingsSheet extends StatefulWidget {
   final void Function(double amount, String? note) onAdd;
   const _AddSavingsSheet({required this.onAdd});
-
-  @override
-  State<_AddSavingsSheet> createState() => _AddSavingsSheetState();
+  @override State<_AddSavingsSheet> createState() => _AddSavingsSheetState();
 }
 
 class _AddSavingsSheetState extends State<_AddSavingsSheet> {
@@ -2136,22 +2576,12 @@ class _AddSavingsSheetState extends State<_AddSavingsSheet> {
   final _noteController   = TextEditingController();
   String? _amountError;
 
-  @override
-  void dispose() {
-    _amountController.dispose();
-    _noteController.dispose();
-    super.dispose();
-  }
+  @override void dispose() { _amountController.dispose(); _noteController.dispose(); super.dispose(); }
 
   void _submit() {
     final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError = 'Enter a valid amount');
-      return;
-    }
-    final note = _noteController.text.trim().isEmpty
-        ? null
-        : _noteController.text.trim();
+    if (amount == null || amount <= 0) { setState(() => _amountError = 'Enter a valid amount'); return; }
+    final note = _noteController.text.trim().isEmpty ? null : _noteController.text.trim();
     Navigator.pop(context);
     widget.onAdd(amount, note);
   }
@@ -2164,135 +2594,87 @@ class _AddSavingsSheetState extends State<_AddSavingsSheet> {
       child: Container(
         margin: EdgeInsets.fromLTRB(12, 0, 12, 24 + mq.padding.bottom),
         decoration: BoxDecoration(
-          color: AppColors.bgDeep,
-          borderRadius: BorderRadius.circular(26),
+          color: AppColors.bgDeep, borderRadius: BorderRadius.circular(26),
           border: Border.all(color: AppColors.text.withOpacity(0.08)),
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4))],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
-            Container(
-              width: 36, height: 4,
-              margin: const EdgeInsets.only(top: 12),
-              decoration: BoxDecoration(color: AppColors.text.withOpacity(0.18), borderRadius: BorderRadius.circular(2)),
-            ),
-
-            // Header
+            Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 12),
+                decoration: BoxDecoration(color: AppColors.text.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
-              child: Row(
-                children: [
-                  Container(
-                    width: 42, height: 42,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF3BBFA3).withOpacity(0.14),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFF3BBFA3).withOpacity(0.3), width: 1.5),
-                    ),
-                    child: const Icon(Icons.savings_rounded, color: Color(0xFF3BBFA3), size: 21),
-                  ),
-                  const SizedBox(width: 13),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Add to Savings',
-                          style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
-                      Text('Set aside money for later',
-                          style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
-                    ],
-                  ),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      width: 32, height: 32,
-                      decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
-                      child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17),
-                    ),
-                  ),
-                ],
-              ),
+              child: Row(children: [
+                Container(width: 42, height: 42,
+                  decoration: BoxDecoration(color: const Color(0xFF3BBFA3).withOpacity(0.14), shape: BoxShape.circle, border: Border.all(color: const Color(0xFF3BBFA3).withOpacity(0.3), width: 1.5)),
+                  child: const Icon(Icons.savings_rounded, color: Color(0xFF3BBFA3), size: 21)),
+                const SizedBox(width: 13),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Add to Savings', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                  Text('Set aside money for later', style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+                ]),
+                const Spacer(),
+                GestureDetector(onTap: () => Navigator.pop(context),
+                  child: Container(width: 32, height: 32, decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
+                    child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17))),
+              ]),
             ),
-
             const SizedBox(height: 16),
             Divider(height: 1, color: AppColors.text.withOpacity(0.07)),
-
-            // Fields
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Amount
-                  Row(children: [
-                    Icon(Icons.attach_money_rounded, color: AppColors.subtitle, size: 12),
-                    const SizedBox(width: 5),
-                    Text('Amount', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                  ]),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _amountController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
-                    onChanged: (_) { if (_amountError != null) setState(() => _amountError = null); },
-                    decoration: InputDecoration(
-                      hintText: 'e.g. 250.00',
-                      hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 15, fontWeight: FontWeight.w500),
-                      prefixIcon: Padding(
-                        padding: const EdgeInsets.only(left: 14, right: 8),
-                        child: Text('₱', style: TextStyle(color: const Color(0xFF3BBFA3), fontSize: 16, fontWeight: FontWeight.bold)),
-                      ),
-                      prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
-                      errorText: _amountError,
-                      errorStyle: const TextStyle(color: Color(0xFFE87070), fontSize: 11),
-                      filled: true,
-                      fillColor: AppColors.text.withOpacity(0.05),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(13),
-                        borderSide: const BorderSide(color: Color(0xFF3BBFA3), width: 1.5),
-                      ),
-                      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
-                      focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(Icons.attach_money_rounded, color: AppColors.subtitle, size: 12),
+                  const SizedBox(width: 5),
+                  Text('Amount', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _amountController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
+                  onChanged: (_) { if (_amountError != null) setState(() => _amountError = null); },
+                  decoration: InputDecoration(
+                    hintText: 'e.g. 250.00',
+                    hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 15, fontWeight: FontWeight.w500),
+                    prefixIcon: Padding(padding: const EdgeInsets.only(left: 14, right: 8),
+                      child: Text('₱', style: TextStyle(color: const Color(0xFF3BBFA3), fontSize: 16, fontWeight: FontWeight.bold))),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+                    errorText: _amountError, errorStyle: const TextStyle(color: Color(0xFFE87070), fontSize: 11),
+                    filled: true, fillColor: AppColors.text.withOpacity(0.05),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFF3BBFA3), width: 1.5)),
+                    errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+                    focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   ),
-
-                  const SizedBox(height: 16),
-
-                  // Note
-                  Row(children: [
-                    Icon(Icons.notes_rounded, color: AppColors.subtitle, size: 12),
-                    const SizedBox(width: 5),
-                    Text('Note', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                    const SizedBox(width: 6),
-                    Text('optional', style: TextStyle(color: AppColors.text.withOpacity(0.25), fontSize: 10, fontStyle: FontStyle.italic)),
-                  ]),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _noteController,
-                    style: TextStyle(color: AppColors.text, fontSize: 14),
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      hintText: 'e.g. Weekly allowance savings',
-                      hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 14),
-                      filled: true,
-                      fillColor: AppColors.text.withOpacity(0.05),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(13),
-                        borderSide: const BorderSide(color: Color(0xFF3BBFA3), width: 1.5),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    ),
+                ),
+                const SizedBox(height: 16),
+                Row(children: [
+                  Icon(Icons.notes_rounded, color: AppColors.subtitle, size: 12),
+                  const SizedBox(width: 5),
+                  Text('Note', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                  const SizedBox(width: 6),
+                  Text('optional', style: TextStyle(color: AppColors.text.withOpacity(0.25), fontSize: 10, fontStyle: FontStyle.italic)),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _noteController,
+                  style: TextStyle(color: AppColors.text, fontSize: 14),
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    hintText: 'e.g. Weekly allowance savings',
+                    hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 14),
+                    filled: true, fillColor: AppColors.text.withOpacity(0.05),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFF3BBFA3), width: 1.5)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   ),
-                ],
-              ),
+                ),
+              ]),
             ),
-
-            // Save button
             Container(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.text.withOpacity(0.07)))),
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
@@ -2304,23 +2686,14 @@ class _AddSavingsSheetState extends State<_AddSavingsSheet> {
                     gradient: const LinearGradient(colors: [Color(0xFF3BBFA3), Color(0xFF2FA898)]),
                     boxShadow: [BoxShadow(color: const Color(0xFF3BBFA3).withOpacity(0.35), blurRadius: 16, offset: const Offset(0, 4))],
                   ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: _submit,
-                      child: Center(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.savings_rounded, color: AppColors.bg, size: 18),
-                            SizedBox(width: 7),
-                            Text('Add to Savings', style: TextStyle(color: AppColors.bg, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: Material(color: Colors.transparent, child: InkWell(
+                    borderRadius: BorderRadius.circular(14), onTap: _submit,
+                    child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.savings_rounded, color: AppColors.bg, size: 18),
+                      const SizedBox(width: 7),
+                      Text('Add to Savings', style: TextStyle(color: AppColors.bg, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                    ])),
+                  )),
                 ),
               ),
             ),
@@ -2337,11 +2710,8 @@ class _AddSavingsSheetState extends State<_AddSavingsSheet> {
 class _WithdrawSheet extends StatefulWidget {
   final double savings;
   final void Function(double amount, String? note) onWithdraw;
-
   const _WithdrawSheet({required this.savings, required this.onWithdraw});
-
-  @override
-  State<_WithdrawSheet> createState() => _WithdrawSheetState();
+  @override State<_WithdrawSheet> createState() => _WithdrawSheetState();
 }
 
 class _WithdrawSheetState extends State<_WithdrawSheet> {
@@ -2349,27 +2719,13 @@ class _WithdrawSheetState extends State<_WithdrawSheet> {
   final _noteController   = TextEditingController();
   String? _amountError;
 
-  @override
-  void dispose() {
-    _amountController.dispose();
-    _noteController.dispose();
-    super.dispose();
-  }
+  @override void dispose() { _amountController.dispose(); _noteController.dispose(); super.dispose(); }
 
   void _submit() {
     final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError = 'Enter a valid amount');
-      return;
-    }
-    if (amount > widget.savings) {
-      setState(() => _amountError =
-          'Exceeds your savings (₱${widget.savings.toStringAsFixed(2)})');
-      return;
-    }
-    final note = _noteController.text.trim().isEmpty
-        ? null
-        : _noteController.text.trim();
+    if (amount == null || amount <= 0) { setState(() => _amountError = 'Enter a valid amount'); return; }
+    if (amount > widget.savings) { setState(() => _amountError = 'Exceeds your savings (₱${widget.savings.toStringAsFixed(2)})'); return; }
+    final note = _noteController.text.trim().isEmpty ? null : _noteController.text.trim();
     Navigator.pop(context);
     widget.onWithdraw(amount, note);
   }
@@ -2382,135 +2738,87 @@ class _WithdrawSheetState extends State<_WithdrawSheet> {
       child: Container(
         margin: EdgeInsets.fromLTRB(12, 0, 12, 24 + mq.padding.bottom),
         decoration: BoxDecoration(
-          color: AppColors.bgDeep,
-          borderRadius: BorderRadius.circular(26),
+          color: AppColors.bgDeep, borderRadius: BorderRadius.circular(26),
           border: Border.all(color: AppColors.text.withOpacity(0.08)),
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4))],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
-            Container(
-              width: 36, height: 4,
-              margin: const EdgeInsets.only(top: 12),
-              decoration: BoxDecoration(color: AppColors.text.withOpacity(0.18), borderRadius: BorderRadius.circular(2)),
-            ),
-
-            // Header
+            Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 12),
+                decoration: BoxDecoration(color: AppColors.text.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
-              child: Row(
-                children: [
-                  Container(
-                    width: 42, height: 42,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF9B88E8).withOpacity(0.14),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFF9B88E8).withOpacity(0.3), width: 1.5),
-                    ),
-                    child: const Icon(Icons.arrow_circle_down_rounded, color: Color(0xFF9B88E8), size: 21),
-                  ),
-                  const SizedBox(width: 13),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Withdraw Savings',
-                          style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
-                      Text('Available: ₱${widget.savings.toStringAsFixed(2)}',
-                          style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
-                    ],
-                  ),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      width: 32, height: 32,
-                      decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
-                      child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17),
-                    ),
-                  ),
-                ],
-              ),
+              child: Row(children: [
+                Container(width: 42, height: 42,
+                  decoration: BoxDecoration(color: const Color(0xFF9B88E8).withOpacity(0.14), shape: BoxShape.circle, border: Border.all(color: const Color(0xFF9B88E8).withOpacity(0.3), width: 1.5)),
+                  child: const Icon(Icons.arrow_circle_down_rounded, color: Color(0xFF9B88E8), size: 21)),
+                const SizedBox(width: 13),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Withdraw Savings', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                  Text('Available: ₱${widget.savings.toStringAsFixed(2)}', style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+                ]),
+                const Spacer(),
+                GestureDetector(onTap: () => Navigator.pop(context),
+                  child: Container(width: 32, height: 32, decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
+                    child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17))),
+              ]),
             ),
-
             const SizedBox(height: 16),
             Divider(height: 1, color: AppColors.text.withOpacity(0.07)),
-
-            // Fields
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Amount
-                  Row(children: [
-                    Icon(Icons.attach_money_rounded, color: AppColors.subtitle, size: 12),
-                    const SizedBox(width: 5),
-                    Text('Amount', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                  ]),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _amountController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
-                    onChanged: (_) { if (_amountError != null) setState(() => _amountError = null); },
-                    decoration: InputDecoration(
-                      hintText: 'e.g. 100.00',
-                      hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 15, fontWeight: FontWeight.w500),
-                      prefixIcon: Padding(
-                        padding: const EdgeInsets.only(left: 14, right: 8),
-                        child: Text('₱', style: TextStyle(color: const Color(0xFF9B88E8), fontSize: 16, fontWeight: FontWeight.bold)),
-                      ),
-                      prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
-                      errorText: _amountError,
-                      errorStyle: const TextStyle(color: Color(0xFFE87070), fontSize: 11),
-                      filled: true,
-                      fillColor: AppColors.text.withOpacity(0.05),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(13),
-                        borderSide: const BorderSide(color: Color(0xFF9B88E8), width: 1.5),
-                      ),
-                      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
-                      focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(Icons.attach_money_rounded, color: AppColors.subtitle, size: 12),
+                  const SizedBox(width: 5),
+                  Text('Amount', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _amountController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w600),
+                  onChanged: (_) { if (_amountError != null) setState(() => _amountError = null); },
+                  decoration: InputDecoration(
+                    hintText: 'e.g. 100.00',
+                    hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 15, fontWeight: FontWeight.w500),
+                    prefixIcon: Padding(padding: const EdgeInsets.only(left: 14, right: 8),
+                      child: Text('₱', style: TextStyle(color: const Color(0xFF9B88E8), fontSize: 16, fontWeight: FontWeight.bold))),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+                    errorText: _amountError, errorStyle: const TextStyle(color: Color(0xFFE87070), fontSize: 11),
+                    filled: true, fillColor: AppColors.text.withOpacity(0.05),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFF9B88E8), width: 1.5)),
+                    errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+                    focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE87070))),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   ),
-
-                  const SizedBox(height: 16),
-
-                  // Note
-                  Row(children: [
-                    Icon(Icons.notes_rounded, color: AppColors.subtitle, size: 12),
-                    const SizedBox(width: 5),
-                    Text('Note', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
-                    const SizedBox(width: 6),
-                    Text('optional', style: TextStyle(color: AppColors.text.withOpacity(0.25), fontSize: 10, fontStyle: FontStyle.italic)),
-                  ]),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _noteController,
-                    style: TextStyle(color: AppColors.text, fontSize: 14),
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      hintText: 'e.g. Grocery run',
-                      hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 14),
-                      filled: true,
-                      fillColor: AppColors.text.withOpacity(0.05),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(13),
-                        borderSide: const BorderSide(color: Color(0xFF9B88E8), width: 1.5),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    ),
+                ),
+                const SizedBox(height: 16),
+                Row(children: [
+                  Icon(Icons.notes_rounded, color: AppColors.subtitle, size: 12),
+                  const SizedBox(width: 5),
+                  Text('Note', style: TextStyle(color: AppColors.subtitle, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                  const SizedBox(width: 6),
+                  Text('optional', style: TextStyle(color: AppColors.text.withOpacity(0.25), fontSize: 10, fontStyle: FontStyle.italic)),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _noteController,
+                  style: TextStyle(color: AppColors.text, fontSize: 14),
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    hintText: 'e.g. Grocery run',
+                    hintStyle: TextStyle(color: AppColors.text.withOpacity(0.22), fontSize: 14),
+                    filled: true, fillColor: AppColors.text.withOpacity(0.05),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFF9B88E8), width: 1.5)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   ),
-                ],
-              ),
+                ),
+              ]),
             ),
-
-            // Withdraw button
             Container(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.text.withOpacity(0.07)))),
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
@@ -2522,26 +2830,150 @@ class _WithdrawSheetState extends State<_WithdrawSheet> {
                     gradient: const LinearGradient(colors: [Color(0xFF9B88E8), Color(0xFF7B6BC8)]),
                     boxShadow: [BoxShadow(color: const Color(0xFF9B88E8).withOpacity(0.35), blurRadius: 16, offset: const Offset(0, 4))],
                   ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: _submit,
-                      child: Center(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.arrow_circle_down_rounded, color: AppColors.text, size: 18),
-                            SizedBox(width: 7),
-                            Text('Withdraw', style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: Material(color: Colors.transparent, child: InkWell(
+                    borderRadius: BorderRadius.circular(14), onTap: _submit,
+                    child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.arrow_circle_down_rounded, color: AppColors.text, size: 18),
+                      const SizedBox(width: 7),
+                      Text('Withdraw', style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                    ])),
+                  )),
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+ );
+  }
+}
+
+void showCreateWalletEntrySheet(BuildContext context) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _LogTransactionPickerSheet(
+      onAdd: (expense) => WalletStore.instance.addExpense(expense),
+    ),
+  );
+}
+
+class _LogTransactionPickerSheet extends StatelessWidget {
+  final void Function(WalletExpense expense) onAdd;
+  const _LogTransactionPickerSheet({required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+      decoration: BoxDecoration(
+        color: AppColors.bgDeep,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4))],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 36, height: 4,
+            margin: const EdgeInsets.only(top: 12, bottom: 20),
+            decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Log Transaction', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Text('What kind of transaction is this?', style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 13)),
+                const SizedBox(height: 20),
+                _LogTypeOption(
+                  icon: Icons.receipt_long_rounded,
+                  iconColor: AppColors.accent,
+                  title: 'Expense',
+                  subtitle: 'Regular purchase or bill',
+                  onTap: () {
+                    Navigator.pop(context);
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => _AddExpenseSheet(onAdd: onAdd),
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                _LogTypeOption(
+                  icon: Icons.bolt_rounded,
+                  iconColor: const Color(0xFFF5A623),
+                  title: 'Big Budget Event',
+                  subtitle: 'Large or multi-category expense',
+                  onTap: () {
+                    Navigator.pop(context);
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => _BigBudgetEventSheet(onAdd: onAdd),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LogTypeOption extends StatefulWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  const _LogTypeOption({required this.icon, required this.iconColor, required this.title, required this.subtitle, required this.onTap});
+  @override State<_LogTypeOption> createState() => _LogTypeOptionState();
+}
+
+class _LogTypeOptionState extends State<_LogTypeOption> {
+  bool _pressed = false;
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.iconColor;
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) { setState(() => _pressed = false); widget.onTap(); },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: _pressed ? c.withOpacity(0.10) : Colors.white.withOpacity(0.04),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _pressed ? c.withOpacity(0.5) : Colors.white.withOpacity(0.08), width: 1.2),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38, height: 38,
+              decoration: BoxDecoration(color: c.withOpacity(0.14), borderRadius: BorderRadius.circular(11)),
+              child: Icon(widget.icon, color: c, size: 20),
+            ),
+            const SizedBox(width: 13),
+            Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.title, style: TextStyle(color: AppColors.text, fontSize: 14, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(widget.subtitle, style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+              ],
+            )),
+            Icon(Icons.chevron_right_rounded, color: AppColors.text.withOpacity(0.2), size: 18),
           ],
         ),
       ),

@@ -10,7 +10,6 @@ import 'task_store.dart';
 // Storage key
 // ─────────────────────────────────────────────────────────────
 String get _kWalletData => AuthStore.instance.scopedKey('wallet_data');
-
 // ─────────────────────────────────────────────────────────────
 // Savings history point
 // ─────────────────────────────────────────────────────────────
@@ -81,6 +80,18 @@ class WalletStore extends ChangeNotifier {
   final List<SavingsEntry>       _savingsLog          = [];
   final List<MonthlySpendPoint>  _monthlySpendHistory = [];
   String? _loadedUserId;
+  bool _onboardingComplete = false;
+  double _originalAllowanceAmount = 0.0;
+  String _allowanceFrequency = 'daily';
+  final Map<String, double> _categoryBudgets = {};
+  List<Map<String, dynamic>> _perDiemItems = [];
+  List<int> _schoolDays = [];
+  double _perDiemDaily       = 0.0;
+  double _academicsDaily     = 0.0;
+  double _discretionaryDaily = 0.0;
+  double _savingsDaily       = 0.0;
+  final Map<String, double> _categoryBalances = {};
+  String _lastAccumulationDate = '';
 
   // ── Pending open-wallet signal ────────────────────────────
   // Set by requestOpenWallet(); cleared by wallet_screen after it acts on it.
@@ -199,7 +210,34 @@ class WalletStore extends ChangeNotifier {
 
   // ── Daily remaining (can go negative if over-spent) ──────
   double get dailyRemaining => _dailyAllowance - todaySpent;
+  bool get onboardingComplete => _onboardingComplete;
+  double get originalAllowanceAmount => _originalAllowanceAmount;
+  String get allowanceFrequency => _allowanceFrequency;
+  Map<String, double> get categoryBudgets => Map.unmodifiable(_categoryBudgets);
+  List<Map<String, dynamic>> get perDiemItems => List.unmodifiable(_perDiemItems);
+  List<int> get schoolDays => List.unmodifiable(_schoolDays);
+  double get perDiemDaily       => _perDiemDaily;
+  double get academicsDaily     => _academicsDaily;
+  double get discretionaryDaily => _discretionaryDaily;
+  double get savingsDaily       => _savingsDaily;
+  Map<String, double> get categoryBalances => Map.unmodifiable(_categoryBalances);
+  double get academicsBalance     => _categoryBalances['academics']     ?? 0.0;
+  double get discretionaryBalance => _categoryBalances['discretionary'] ?? 0.0;
+  double get savingsBalance       => _categoryBalances['savings']       ?? 0.0;
+  double get perDiemBalance       => _categoryBalances['perDiem']       ?? 0.0;
 
+double get perDiemSpent => _expenses
+    .where((e) => e.status == WalletExpenseStatus.paid && e.deductFrom.name == 'perDiem')
+    .fold(0.0, (sum, e) => sum + e.amount);
+double get academicsSpent => _expenses
+    .where((e) => e.status == WalletExpenseStatus.paid && e.deductFrom.name == 'academics')
+    .fold(0.0, (sum, e) => sum + e.amount);
+double get discretionarySpent => _expenses
+    .where((e) => e.status == WalletExpenseStatus.paid && e.deductFrom.name == 'discretionary')
+    .fold(0.0, (sum, e) => sum + e.amount);
+double get savingsSpent => _expenses
+    .where((e) => e.status == WalletExpenseStatus.paid && e.deductFrom.name == 'savings')
+    .fold(0.0, (sum, e) => sum + e.amount);
   // ─────────────────────────────────────────────────────────
   // Category-level aggregators
   // These power the Budget Allocation bar chart and the
@@ -307,6 +345,30 @@ class WalletStore extends ChangeNotifier {
         final mspList   = map['monthlySpendHistory'] as List? ?? [];
         _monthlySpendHistory.addAll(mspList.map(
             (e) => MonthlySpendPoint.fromJson(Map<String, dynamic>.from(e as Map))));
+            _onboardingComplete = (map['onboardingComplete'] as bool?) ?? false;
+            _originalAllowanceAmount = (map['originalAllowanceAmount'] as num?)?.toDouble() ?? 0.0;
+            _allowanceFrequency = (map['allowanceFrequency'] as String?) ?? 'daily';
+            _perDiemItems = (map['perDiemItems'] as List? ?? [])
+                .map((e) => Map<String, dynamic>.from(e as Map))
+                .toList();
+            _schoolDays = (map['schoolDays'] as List? ?? [])
+                .map((e) => (e as num).toInt())
+                .toList();
+            _perDiemDaily       = (map['perDiemDaily']       as num?)?.toDouble() ?? 0.0;
+            _academicsDaily     = (map['academicsDaily']      as num?)?.toDouble() ?? 0.0;
+            _discretionaryDaily = (map['discretionaryDaily']  as num?)?.toDouble() ?? 0.0;
+            _savingsDaily       = (map['savingsDaily']        as num?)?.toDouble() ?? 0.0;
+            _lastAccumulationDate = map['lastAccumulationDate'] as String? ?? '';
+            final catBalances = map['categoryBalances'] as Map<String, dynamic>? ?? {};
+            _categoryBalances.clear();
+            catBalances.forEach((k, v) {
+              _categoryBalances[k] = (v as num).toDouble();
+            });
+        final catBudgets = map['categoryBudgets'] as Map<String, dynamic>? ?? {};
+        _categoryBudgets.clear();
+            catBudgets.forEach((k, v) {
+          _categoryBudgets[k] = (v as num).toDouble();
+        });
       }
     } catch (_) {
       _dailyAllowance = 0.0;
@@ -318,10 +380,10 @@ class WalletStore extends ChangeNotifier {
       await prefs.remove(_kWalletData);
     }
 
-    _recomputeOverdue();
-    notifyListeners();
+ _recomputeOverdue();
+  await runDailyAccumulation();
+  notifyListeners();
   }
-
   // ─────────────────────────────────────────────────────────
   // Overdue recomputation
   // ─────────────────────────────────────────────────────────
@@ -404,6 +466,18 @@ class WalletStore extends ChangeNotifier {
         'savingsHistory':       _savingsHistory.map((p) => p.toJson()).toList(),
         'savingsLog':           _savingsLog.map((e) => e.toJson()).toList(),
         'monthlySpendHistory':  _monthlySpendHistory.map((p) => p.toJson()).toList(),
+        'onboardingComplete': _onboardingComplete,
+        'originalAllowanceAmount': _originalAllowanceAmount,
+        'allowanceFrequency': _allowanceFrequency,
+        'categoryBudgets': _categoryBudgets,
+        'perDiemItems':          _perDiemItems,
+        'schoolDays':            _schoolDays,
+        'perDiemDaily':          _perDiemDaily,
+        'academicsDaily':        _academicsDaily,
+        'discretionaryDaily':    _discretionaryDaily,
+        'savingsDaily':          _savingsDaily,
+        'categoryBalances':      _categoryBalances,
+        'lastAccumulationDate':  _lastAccumulationDate,
       }),
     );
   }
@@ -523,6 +597,12 @@ class WalletStore extends ChangeNotifier {
     _todaySpentAccum   += e.amount;
     _monthlySpentAccum += e.amount;
 
+    // Deduct from the appropriate balance
+    if (e.deductFrom != DeductFrom.doNotDeduct) {
+      final key = e.customBudgetKey ?? e.deductFrom.name;
+      _categoryBalances[key] = (_categoryBalances[key] ?? 0.0) - e.amount;
+    }
+
     _pushNotif(AppNotification(
       id:       'wallet_paid_${e.id}',
       type:     NotificationType.walletExpensePaid,
@@ -571,6 +651,12 @@ class WalletStore extends ChangeNotifier {
           _monthlySpentAccum = (_monthlySpentAccum - e.amount).clamp(0.0, double.infinity);
         }
 
+        // Add back to the appropriate balance
+        if (e.deductFrom != DeductFrom.doNotDeduct) {
+          final key = e.customBudgetKey ?? e.deductFrom.name;
+          _categoryBalances[key] = (_categoryBalances[key] ?? 0.0) + e.amount;
+        }
+
         // Remove stale budget/daily warning notifs if accumulators now drop below thresholds.
         final budgetFraction = _monthlyBudget > 0 ? _monthlySpentAccum / _monthlyBudget : 0.0;
         if (budgetFraction < 1.0) {
@@ -609,8 +695,13 @@ class WalletStore extends ChangeNotifier {
         _monthlySpentMonth = monthStr;
       }
 
-      _todaySpentAccum   += e.amount;
+     _todaySpentAccum   += e.amount;
       _monthlySpentAccum += e.amount;
+
+      if (e.deductFrom != DeductFrom.doNotDeduct) {
+        final key = e.customBudgetKey ?? e.deductFrom.name;
+        _categoryBalances[key] = (_categoryBalances[key] ?? 0.0) - e.amount;
+      }
 
       _pushNotif(AppNotification(
         id:       'wallet_paid_${e.id}',
@@ -684,8 +775,142 @@ class WalletStore extends ChangeNotifier {
     _savingsLog.clear();
     _monthlySpendHistory.clear();
     _loadedUserId   = null;
+    _onboardingComplete = false;
+    _categoryBudgets.clear();
+    _perDiemItems.clear();
+    _schoolDays.clear();
+    _perDiemDaily       = 0.0;
+    _academicsDaily     = 0.0;
+    _discretionaryDaily = 0.0;
+    _savingsDaily       = 0.0;
+    _categoryBalances.clear();
+    _lastAccumulationDate = '';
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kWalletData);
     notifyListeners();
   }
+Future<void> markOnboardingComplete({
+  required double originalAmount,
+  required String frequency,
+}) async {
+  _onboardingComplete      = true;
+  _originalAllowanceAmount = originalAmount;
+  _allowanceFrequency      = frequency;
+
+  final schoolDaysCount = _schoolDays.isNotEmpty ? _schoolDays.length : 5;
+  final monthly = frequency == 'daily'
+      ? originalAmount * schoolDaysCount * 4
+      : frequency == 'weekly'
+          ? originalAmount * 4
+          : originalAmount;
+  _monthlyBudget = monthly;
+
+  // Seed today's balances immediately so bars show data right away
+  final now      = DateTime.now();
+  final todayStr = '${now.year}-${now.month}-${now.day}';
+
+  if (_schoolDays.contains(now.weekday)) {
+    _categoryBalances['perDiem']       = (_categoryBalances['perDiem']       ?? 0.0) + _perDiemDaily;
+    _categoryBalances['academics']     = (_categoryBalances['academics']     ?? 0.0) + _academicsDaily;
+    _categoryBalances['discretionary'] = (_categoryBalances['discretionary'] ?? 0.0) + _discretionaryDaily;
+    _categoryBalances['savings']       = (_categoryBalances['savings']       ?? 0.0) + _savingsDaily;
+  }
+
+  // Stamp today so runDailyAccumulation won't double-count
+  _lastAccumulationDate = todayStr;
+
+  notifyListeners();
+  await save();
+}
+
+Future<void> setCategoryBudget(WalletExpenseCategory cat, double amount) async {
+  _categoryBudgets[cat.name] = amount;
+  notifyListeners();
+  await save();
+}
+
+double getCategoryBudget(WalletExpenseCategory cat) =>
+    _categoryBudgets[cat.name] ?? 0.0;
+    Future<void> setPerDiemItems(List<Map<String, dynamic>> items) async {
+  _perDiemItems = items;
+  notifyListeners();
+  await save();
+}
+
+Future<void> setSchoolDays(List<int> days) async {
+  _schoolDays = days;
+  notifyListeners();
+  await save();
+}
+
+Future<void> setDailyBudgets({
+  required double perDiemDaily,
+  required double academicsDaily,
+  required double discretionaryDaily,
+  required double savingsDaily,
+}) async {
+  _perDiemDaily       = perDiemDaily;
+  _academicsDaily     = academicsDaily;
+  _discretionaryDaily = discretionaryDaily;
+  _savingsDaily       = savingsDaily;
+  notifyListeners();
+  await save();
+}
+
+Future<void> setCategoryBalance(String key, double amount) async {
+  _categoryBalances[key] = amount;
+  notifyListeners();
+  await save();
+}
+
+double getCategoryBalance(String key) => _categoryBalances[key] ?? 0.0;
+Future<void> runDailyAccumulation() async {
+  if (!_onboardingComplete) return;
+  if (_schoolDays.isEmpty) return;
+
+  final now     = DateTime.now();
+  final todayStr = '${now.year}-${now.month}-${now.day}';
+  if (_lastAccumulationDate == todayStr) return; // already ran today
+
+  // Count missed school days since last accumulation
+  DateTime cursor;
+if (_lastAccumulationDate.isEmpty) {
+    // First run after onboarding — start from today so we don't
+    // accumulate phantom days before the user set up their budget.
+    cursor = DateTime(now.year, now.month, now.day);
+  } else {
+    try {
+      final parts = _lastAccumulationDate.split('-');
+      cursor = DateTime(int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]))
+          .add(const Duration(days: 1));
+    } catch (_) {
+      cursor = DateTime(now.year, now.month, now.day);
+    }
+  }
+
+  int missedDays = 0;
+  while (!cursor.isAfter(now)) {
+    if (_schoolDays.contains(cursor.weekday)) missedDays++;
+    cursor = cursor.add(const Duration(days: 1));
+  }
+
+ if (missedDays > 0) {
+    _categoryBalances['perDiem'] =
+        (_categoryBalances['perDiem'] ?? 0.0) + (_perDiemDaily * missedDays);
+    _categoryBalances['academics'] =
+        (_categoryBalances['academics'] ?? 0.0) + (_academicsDaily * missedDays);
+    _categoryBalances['discretionary'] =
+        (_categoryBalances['discretionary'] ?? 0.0) + (_discretionaryDaily * missedDays);
+    _categoryBalances['savings'] =
+        (_categoryBalances['savings'] ?? 0.0) + (_savingsDaily * missedDays);
+
+    // Also accumulate savings store so the Savings card reflects reality
+    _savings += (_savingsDaily * missedDays);
+  }
+
+  _lastAccumulationDate = todayStr;
+  notifyListeners();
+  await save();
+}
+
 }

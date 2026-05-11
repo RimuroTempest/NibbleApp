@@ -18,6 +18,10 @@ import 'store/auth_store.dart';
 import 'store/wallet_store.dart';
 import 'store/class_schedule_store.dart';
 import 'services/notification_router.dart';
+import 'store/chat_store.dart';
+import 'widgets/floating_chat_bubble.dart';
+import 'package:firebase_core/firebase_core.dart';
+
 
 class ScrollBehaviorNoGlow extends ScrollBehavior {
   const ScrollBehaviorNoGlow();
@@ -32,6 +36,7 @@ class ScrollBehaviorNoGlow extends ScrollBehavior {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
 
   // Load auth first so we know if there's an active session.
   await AuthStore.instance.load();
@@ -50,6 +55,7 @@ void main() async {
       );
       await WalletStore.instance.reload();
       await ClassScheduleStore.instance.reload(); // load schedules for logged-in user
+      await ChatStore.instance.reload();
     },
     onLogout: () async {
       await TaskStore.instance.reload();
@@ -57,6 +63,7 @@ void main() async {
       await SpaceChatStore.instance.reload([]);
       await WalletStore.instance.clear();
       await ClassScheduleStore.instance.clear(); // wipe schedules on logout
+      await ChatStore.instance.clear();
     },
   );
 
@@ -170,9 +177,14 @@ class _MainScaffoldState extends State<MainScaffold> {
         onMenuTap: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       drawer: const AppDrawer(),
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: _pages,
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: _selectedIndex,
+            children: _pages,
+          ),
+          const FloatingChatBubble(),
+        ],
       ),
       bottomNavigationBar: MediaQuery(
         data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero),

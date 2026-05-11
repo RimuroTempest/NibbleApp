@@ -9,7 +9,8 @@ import '../widgets/spaces/space_painters.dart';
 import '../widgets/spaces/space_summary_background.dart';
 import '../widgets/spaces/spaces_list_sheet.dart';
 import '../widgets/spaces/space_detail_sheet.dart';
-import '../widgets/spaces/space_dialogs.dart';
+import '../widgets/spaces/space_dialogs.dart'
+    hide TaskDetailSheet;
 import '../widgets/spaces/space_chat_fab.dart';
 import '../widgets/spaces/space_chat_sheet.dart';
 import '../store/space_store.dart';

@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import '../constants/colors.dart';
 import '../store/auth_store.dart';
 import 'login_screen.dart';
 import '../main.dart';
 import '../constants/app_colors.dart';
+import 'wallet_onboarding_screen.dart';
+import '../store/wallet_store.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -139,10 +144,46 @@ class _SignupScreenState extends State<SignupScreen>
     if (err != null) {
       setState(() { _loading = false; _error = err; });
     } else {
+    Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const WalletOnboardingScreen()),
+        (route) => false,
+      );
+    }
+  }
+
+Future<void> _signInWithGoogle() async {
+    try {
+      final googleUser = await GoogleSignIn().signIn();
+      if (googleUser == null) return;
+      final googleAuth = await googleUser.authentication;
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+      await FirebaseAuth.instance.signInWithCredential(credential);
+      if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainScaffold()),
         (route) => false,
       );
+    } catch (e) {
+      setState(() => _error = 'Google sign-in failed: $e');
+    }
+  }
+
+  Future<void> _signInWithFacebook() async {
+    try {
+      final result = await FacebookAuth.instance.login();
+      if (result.status != LoginStatus.success) return;
+      final credential = FacebookAuthProvider.credential(result.accessToken!.tokenString);
+      await FirebaseAuth.instance.signInWithCredential(credential);
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const MainScaffold()),
+        (route) => false,
+      );
+    } catch (e) {
+      setState(() => _error = 'Facebook sign-in failed: $e');
     }
   }
 
@@ -188,7 +229,7 @@ class _SignupScreenState extends State<SignupScreen>
                 child: Opacity(
                   opacity: _cardFade.value,
                   child: SingleChildScrollView(
-                    child: _SignupCard(
+                   child: _SignupCard(
                       usernameController: _usernameController,
                       emailController:    _emailController,
                       passController:     _passController,
@@ -200,6 +241,8 @@ class _SignupScreenState extends State<SignupScreen>
                       onToggleObscure: () => setState(() => _obscure = !_obscure),
                       onCreate: _createAccount,
                       onLogin:  () => Navigator.of(context).pop(),
+                      onGoogleLogin: _signInWithGoogle,
+                      onFacebookLogin: _signInWithFacebook,
                     ),
                   ),
                 ),
@@ -225,6 +268,8 @@ class _SignupCard extends StatelessWidget {
   final VoidCallback onToggleObscure;
   final VoidCallback onCreate;
   final VoidCallback onLogin;
+  final VoidCallback onGoogleLogin;
+  final VoidCallback onFacebookLogin;
 
   const _SignupCard({
     required this.usernameController,
@@ -238,6 +283,8 @@ class _SignupCard extends StatelessWidget {
     required this.onToggleObscure,
     required this.onCreate,
     required this.onLogin,
+    required this.onGoogleLogin,
+    required this.onFacebookLogin,
   });
 
   @override
@@ -385,12 +432,12 @@ class _SignupCard extends StatelessWidget {
           const SizedBox(height: 16),
 
           // ── Social icons ──────────────────────────────────
-          Row(
+        Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _SocialButton(icon: _SocialIcon.facebook),
+              _SocialButton(icon: _SocialIcon.facebook, onTap: onFacebookLogin),
               const SizedBox(width: 16),
-              _SocialButton(icon: _SocialIcon.google),
+              _SocialButton(icon: _SocialIcon.google, onTap: onGoogleLogin),
               const SizedBox(width: 16),
               _SocialButton(icon: _SocialIcon.x),
             ],
@@ -618,11 +665,14 @@ enum _SocialIcon { facebook, google, x }
 
 class _SocialButton extends StatelessWidget {
   final _SocialIcon icon;
-  const _SocialButton({required this.icon});
+  final VoidCallback? onTap;
+  const _SocialButton({required this.icon, this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+ return GestureDetector(
+      onTap: onTap,
+      child: Container(
       width:  48,
       height: 48,
       decoration: BoxDecoration(
@@ -635,7 +685,8 @@ class _SocialButton extends StatelessWidget {
               offset:     const Offset(0, 2))
         ],
       ),
-      child: Center(child: _iconWidget()),
+    child: Center(child: _iconWidget()),
+    ),
     );
   }
 

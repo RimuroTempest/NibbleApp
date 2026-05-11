@@ -4,8 +4,9 @@ import '../constants/colors.dart';
 import 'create_task_sheet.dart';
 import 'create_event_sheet.dart';
 import 'create_space_sheet.dart';
-import 'create_wallet_entry_sheet.dart';
+import 'wallet/wallet_sheet.dart';
 import '../constants/app_colors.dart';
+import '../store/wallet_store.dart';
 
 class DashboardBottomNav extends StatelessWidget {
   final int selectedIndex;
@@ -325,7 +326,6 @@ class _AddMenuSheetState extends State<_AddMenuSheet>
                                 });
                               });
                             } else if (i == 3) {
-                              // Log Transaction
                               WidgetsBinding.instance.addPostFrameCallback((_) {
                                 showCreateWalletEntrySheet(context);
                               });

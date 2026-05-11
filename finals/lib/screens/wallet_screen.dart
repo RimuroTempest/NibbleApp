@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import '../constants/colors.dart';
 import '../widgets/wallet/wallet_sheet.dart';
 import '../store/wallet_store.dart'; // also imports SavingsPoint
-import '../widgets/create_wallet_entry_sheet.dart';
+import '../widgets/create_wallet_entry_sheet.dart'
+    hide WalletExpense, WalletExpenseStatus, WalletExpenseCategory, IndexedExpense, WalletSheet;
 import '../constants/app_colors.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -29,22 +30,29 @@ class _HighPriorityBreakdown {
   const _HighPriorityBreakdown(this.label, this.amount, this.color);
 }
 
-// (All data now comes from WalletStore.instance — no hardcoded constants.)
+// ─────────────────────────────────────────────────────────────
+// Budget breakdown row model
+// ─────────────────────────────────────────────────────────────
+class _BudgetBreakdownRow {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final double allocated; // total allocated this month (daily × school days)
+  final double used;      // amount already used / accumulated
+  const _BudgetBreakdownRow({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.allocated,
+    required this.used,
+  });
+
+  double get fraction => allocated <= 0 ? 0 : (used / allocated).clamp(0.0, 1.0);
+  double get remaining => (allocated - used).clamp(0.0, double.infinity);
+}
 
 // ─────────────────────────────────────────────────────────────
 // Screen
-// ─────────────────────────────────────────────────────────────
-// Owns:
-//   • tabNotifier listener + _onTabChanged collapse logic
-//   • DraggableScrollableController + snapping logic
-//   • scroll-reset guard on tab navigation
-//   • DecoratedBox → ClipRRect → ColoredBox → WalletSheet structure
-//   • background summary cards / charts
-//
-// Does NOT own:
-//   • CustomScrollView (lives in WalletSheet)
-//   • SliverAppBar     (lives in WalletSheet)
-//   • expense sections (live in WalletSheet)
 // ─────────────────────────────────────────────────────────────
 class WalletScreen extends StatefulWidget {
   final ValueNotifier<int> tabNotifier;
@@ -63,9 +71,6 @@ class _WalletScreenState extends State<WalletScreen> {
   late DraggableScrollableController _sheetController;
   double _sheetSize = _snapPeek;
 
-  // Holds the ScrollController provided by DraggableScrollableSheet's builder.
-  // Retained so a future tab-change listener can reset scroll to top before
-  // collapsing the sheet, keeping the drag handle always visible.
   ScrollController? _sheetScrollController;
 
   @override
@@ -88,8 +93,6 @@ class _WalletScreenState extends State<WalletScreen> {
     super.dispose();
   }
 
-  // Called whenever WalletStore notifies — checks for a pending open signal
-  // and expands the sheet to half-height, mirroring calendar_screen behaviour.
   void _onStoreChanged() {
     if (!mounted) return;
     if (!WalletStore.instance.pendingOpenWallet) return;
@@ -102,23 +105,14 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  // Collapse sheet when navigating away from the Wallet tab (index 3).
-  // Resets the internal scroll position to top first so the drag handle is
-  // always visible after the sheet collapses.
   void _onTabChanged() {
     if (!mounted) return;
     if (widget.tabNotifier.value == 3) {
-      // Navigated to wallet tab — sweep for newly overdue / due-soon expenses.
       WalletStore.instance.recomputeOverdue();
       return;
     }
     if (!_sheetController.isAttached) return;
-
-    // Reset the expense list scroll to top before collapsing.
-    // Guards: controller must have clients and position pixels must be above
-    // minScrollExtent to avoid jumpTo exceptions on already-topped lists.
     _resetScrollToTop();
-
     _sheetController.animateTo(
       _snapPeek,
       duration: const Duration(milliseconds: 300),
@@ -126,8 +120,6 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  // Scroll-reset guard — called by _onTabChanged before animateTo(_snapPeek).
-  // Mirrors the pattern in HomeScreen / SpacesScreen.
   void _resetScrollToTop() {
     final sc = _sheetScrollController;
     if (sc == null || !sc.hasClients) return;
@@ -136,9 +128,18 @@ class _WalletScreenState extends State<WalletScreen> {
       if (pos.pixels > pos.minScrollExtent) {
         sc.jumpTo(pos.minScrollExtent);
       }
-    } catch (_) {
-      // Controller detached or position unavailable — safe to ignore.
+    } catch (_) {}
+  }
+
+  // ── How many school days have elapsed this month so far ──
+  int _schoolDaysThisMonth(List<int> schoolDays) {
+    final now = DateTime.now();
+    int count = 0;
+    for (int d = 1; d <= now.day; d++) {
+      final weekday = DateTime(now.year, now.month, d).weekday;
+      if (schoolDays.contains(weekday)) count++;
     }
+    return count;
   }
 
   @override
@@ -149,6 +150,44 @@ class _WalletScreenState extends State<WalletScreen> {
       listenable: WalletStore.instance,
       builder: (context, _) {
         final wallet = WalletStore.instance;
+
+        // ── Build budget breakdown rows ───────────────────
+        final schoolDaysElapsed = _schoolDaysThisMonth(wallet.schoolDays);
+        debugPrint('schoolDays saved: ${wallet.schoolDays}');
+        debugPrint('schoolDaysElapsed: $schoolDaysElapsed');
+
+        double alloc(double daily) => daily * schoolDaysElapsed;
+
+        final budgetRows = <_BudgetBreakdownRow>[
+          _BudgetBreakdownRow(
+            label:     'Per Diem',
+            icon:      Icons.fastfood_rounded,
+            color:     const Color(0xFFE87070),
+            allocated: alloc(wallet.perDiemDaily),
+            used:      wallet.perDiemSpent,
+          ),
+          _BudgetBreakdownRow(
+            label:     'Academics',
+            icon:      Icons.school_rounded,
+            color:     const Color(0xFF9B88E8),
+            allocated: alloc(wallet.academicsDaily),
+            used:      wallet.academicsSpent,
+          ),
+          _BudgetBreakdownRow(
+            label:     'Discretionary',
+            icon:      Icons.shopping_bag_rounded,
+            color:     const Color(0xFF4A90D9),
+            allocated: alloc(wallet.discretionaryDaily),
+            used:      wallet.discretionarySpent,
+          ),
+          _BudgetBreakdownRow(
+            label:     'Savings',
+            icon:      Icons.savings_rounded,
+            color:     const Color(0xFF3BBFA3),
+            allocated: alloc(wallet.savingsDaily),
+            used:      wallet.savingsSpent,
+          ),
+        ];
 
     return Stack(
       children: [
@@ -166,30 +205,36 @@ class _WalletScreenState extends State<WalletScreen> {
                 budgetUsedFraction: wallet.budgetUsedFraction,
                 monthlySpent:      wallet.monthlySpent,
                 highPriorityBreakdown: [
-                  for (final cat in WalletExpenseCategory.values)
-                    if (cat.isHighPriority && wallet.totalForCategory(cat) > 0)
-                      _HighPriorityBreakdown(
-                        cat.label,
-                        wallet.totalForCategory(cat),
-                        cat.color,
-                      ),
+                  if (wallet.academicsBalance > 0)
+                    _HighPriorityBreakdown(
+                      'Academics',
+                      wallet.academicsBalance,
+                      const Color(0xFF9B88E8),
+                    ),
+                  if (wallet.discretionaryBalance > 0)
+                    _HighPriorityBreakdown(
+                      'Discretionary',
+                      wallet.discretionaryBalance,
+                      const Color(0xFF4A90D9),
+                    ),
+                  if (wallet.savingsBalance > 0)
+                    _HighPriorityBreakdown(
+                      'Savings',
+                      wallet.savingsBalance,
+                      const Color(0xFF3BBFA3),
+                    ),
                 ],
                 savingsHistory:      wallet.savingsHistory,
                 monthlySpendHistory: wallet.monthlySpendHistory,
-                schoolTotal: wallet.totalForCategory(WalletExpenseCategory.school),
-                healthTotal: wallet.totalForCategory(WalletExpenseCategory.health),
+                schoolTotal: wallet.academicsBalance,
+                healthTotal: wallet.discretionaryBalance,
+                budgetBreakdownRows: budgetRows,
               ),
             ),
           ),
         ),
 
-        // ── DRAGGABLE WALLET SHEET ────────────────────────────────────────
-        // Canonical architecture: DecoratedBox (shadow) → ClipRRect (rounded
-        // corners) → ColoredBox → WalletSheet (CustomScrollView root).
-        // The DraggableScrollableSheet scrollController is cached in
-        // _sheetScrollController and passed directly into WalletSheet so it
-        // attaches to the CustomScrollView root — the only scrollable that
-        // drives sheet drag, header pinning, and list scroll from one axis.
+        // ── DRAGGABLE WALLET SHEET ────────────────────────────
         DraggableScrollableSheet(
           controller: _sheetController,
           initialChildSize: _snapPeek,
@@ -198,7 +243,6 @@ class _WalletScreenState extends State<WalletScreen> {
           snap: true,
           snapSizes: const [_snapPeek, _snapHalf, _snapFull],
           builder: (context, scrollController) {
-            // Cache for scroll-reset guard.
             _sheetScrollController = scrollController;
             return DecoratedBox(
               decoration: const BoxDecoration(
@@ -223,8 +267,6 @@ class _WalletScreenState extends State<WalletScreen> {
                     savings: wallet.savings,
                     monthlyBudget: wallet.monthlyBudget,
                     budgetUsed: wallet.budgetUsedFraction,
-                    // Tag each expense with its original store index so the
-                    // filtered sub-lists can still address the right item.
                     upcoming: [
                       for (int i = 0; i < wallet.expenses.length; i++)
                         if (wallet.expenses[i].status == WalletExpenseStatus.unpaid ||
@@ -247,6 +289,8 @@ class _WalletScreenState extends State<WalletScreen> {
                         WalletStore.instance.withdrawFromSavings(amount, note: note),
                     onClearSavingsLog: () =>
                         WalletStore.instance.clearSavingsLog(),
+                    onAddExpense: (expense) =>
+                        WalletStore.instance.addExpense(expense),
                   ),
                 ),
               ),
@@ -255,9 +299,6 @@ class _WalletScreenState extends State<WalletScreen> {
         ),
 
         // ── NAV BAR TOUCH BLOCKER ────────────────────────────
-        // Prevents taps in the BottomAppBar zone from leaking
-        // through to the DraggableScrollableSheet behind it.
-        // Does NOT restrict sheet height or dragging behavior.
         const Positioned(
           left: 0,
           right: 0,
@@ -273,7 +314,7 @@ class _WalletScreenState extends State<WalletScreen> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Background: summary cards + bar chart + donut + savings graph
+// Background
 // ─────────────────────────────────────────────────────────────
 class _WalletBackground extends StatelessWidget {
   final double dailyAllowance;
@@ -287,6 +328,7 @@ class _WalletBackground extends StatelessWidget {
   final List<MonthlySpendPoint> monthlySpendHistory;
   final double schoolTotal;
   final double healthTotal;
+  final List<_BudgetBreakdownRow> budgetBreakdownRows;
 
   const _WalletBackground({
     required this.dailyAllowance,
@@ -300,6 +342,7 @@ class _WalletBackground extends StatelessWidget {
     required this.monthlySpendHistory,
     required this.schoolTotal,
     required this.healthTotal,
+    required this.budgetBreakdownRows,
   });
 
   @override
@@ -362,6 +405,14 @@ class _WalletBackground extends StatelessWidget {
 
           const SizedBox(height: 16),
 
+          // ── Budget Breakdown ──────────────────────────────
+          _SectionCard(
+            title: 'Budget Breakdown',
+            child: _BudgetBreakdownSection(rows: budgetBreakdownRows),
+          ),
+
+          const SizedBox(height: 16),
+
           // ── Monthly Spending History line chart ───────────
           _SectionCard(
             title: 'Monthly Spending History',
@@ -376,12 +427,13 @@ class _WalletBackground extends StatelessWidget {
           const SizedBox(height: 16),
 
           // ── High Priority breakdown donut ─────────────────
+        // ── High Priority breakdown donut ─────────────────
           _SectionCard(
-            title: 'High Priority Expenses Breakdown',
+            title: 'Budget Expenses Breakdown',
             child: _HighPrioritySection(
               items: highPriorityBreakdown,
-              schoolTotal: schoolTotal,
-              healthTotal: healthTotal,
+              academicsTotal: schoolTotal,
+              discretionaryTotal: healthTotal,
             ),
           ),
 
@@ -406,6 +458,162 @@ class _WalletBackground extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Budget Breakdown section widget
+// ─────────────────────────────────────────────────────────────
+class _BudgetBreakdownSection extends StatelessWidget {
+  final List<_BudgetBreakdownRow> rows;
+
+  const _BudgetBreakdownSection({required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    final allZero = rows.every((r) => r.allocated <= 0);
+    if (allZero) {
+      return const _EmptyState(
+        icon: Icons.pie_chart_outline_rounded,
+        message: 'Complete onboarding to see your budget breakdown',
+      );
+    }
+
+    return Column(
+      children: rows.map((row) => _BudgetBreakdownRowWidget(row: row)).toList(),
+    );
+  }
+}
+
+class _BudgetBreakdownRowWidget extends StatelessWidget {
+  final _BudgetBreakdownRow row;
+
+  const _BudgetBreakdownRowWidget({required this.row});
+
+  @override
+  Widget build(BuildContext context) {
+    final isOver   = row.used > row.allocated && row.allocated > 0;
+    final barColor = isOver ? const Color(0xFFE87070) : row.color;
+
+    // 2% minimum sliver so the track is visible even at 0 spend
+    final displayFraction = row.allocated <= 0
+        ? 0.0
+        : row.fraction.clamp(0.02, 1.0);
+
+    final pctLabel = row.allocated <= 0
+        ? ''
+        : '${(row.fraction * 100).round()}% used';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Label row ──────────────────────────────────────
+          Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: row.color.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(row.icon, color: row.color, size: 14),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  row.label,
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (pctLabel.isNotEmpty) ...[
+                Text(
+                  pctLabel,
+                  style: TextStyle(
+                    color: barColor.withOpacity(0.85),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+             Flexible(
+                child: Text(
+                  row.allocated <= 0
+                      ? 'Not set'
+                      : isOver
+                          ? '₱${(row.used - row.allocated).toStringAsFixed(2)} over'
+                          : '₱${row.remaining.toStringAsFixed(2)} left',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isOver
+                        ? const Color(0xFFE87070)
+                        : AppColors.text.withOpacity(0.55),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '₱${row.allocated.toStringAsFixed(0)}',
+                style: TextStyle(
+                  color: AppColors.text.withOpacity(0.35),
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          // ── Progress bar ───────────────────────────────────
+          Stack(
+            children: [
+              Container(
+                height: 7,
+                decoration: BoxDecoration(
+                  color: AppColors.text.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              FractionallySizedBox(
+                widthFactor: displayFraction,
+                child: Container(
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: barColor,
+                    borderRadius: BorderRadius.circular(4),
+                    boxShadow: [
+                      BoxShadow(
+                        color: barColor.withOpacity(0.45),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          // ── Sub-label ──────────────────────────────────────
+          Text(
+            row.allocated <= 0
+                ? '—'
+                : '₱${row.used.toStringAsFixed(2)} of ₱${row.allocated.toStringAsFixed(2)} allocated',
+            style: TextStyle(
+              color: AppColors.text.withOpacity(0.35),
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
 // Summary card (top row — navy background)
 // ─────────────────────────────────────────────────────────────
 class _SummaryCard extends StatelessWidget {
@@ -417,7 +625,6 @@ class _SummaryCard extends StatelessWidget {
   final bool showProgress;
   final double progressValue;
   final String? progressLabel;
-
   final Color? progressColor;
 
   const _SummaryCard({
@@ -470,7 +677,6 @@ class _SummaryCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          // Fixed-height bottom section keeps all three cards the same height.
           SizedBox(
             height: 24,
             child: showProgress
@@ -516,7 +722,7 @@ class _SummaryCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Section card wrapper (navy card with title + optional action)
+// Section card wrapper
 // ─────────────────────────────────────────────────────────────
 class _SectionCard extends StatelessWidget {
   final String title;
@@ -583,7 +789,6 @@ class _SectionCard extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────
 class _MonthlySpendLineChart extends StatelessWidget {
   final List<MonthlySpendPoint> points;
-
   const _MonthlySpendLineChart({required this.points});
 
   @override
@@ -600,7 +805,6 @@ class _MonthlySpendLineChart extends StatelessWidget {
 
 class _MonthlySpendLinePainter extends CustomPainter {
   final List<MonthlySpendPoint> points;
-
   const _MonthlySpendLinePainter({required this.points});
 
   @override
@@ -612,14 +816,12 @@ class _MonthlySpendLinePainter extends CustomPainter {
     final chartW = size.width - leftPad;
     final chartH = size.height - bottomPad;
 
-    // Determine max value across spent + budget for Y axis.
     double maxVal = 0;
     for (final p in points) {
       if (p.spent  > maxVal) maxVal = p.spent;
       if (p.budget > maxVal) maxVal = p.budget;
     }
     if (maxVal <= 0) maxVal = 1000;
-    // Round up to a nice ceiling.
     maxVal = (maxVal * 1.15).ceilToDouble();
 
     double yOf(double v) =>
@@ -638,7 +840,6 @@ class _MonthlySpendLinePainter extends CustomPainter {
       fontSize: 8,
     );
 
-    // ── 4 grid lines ────────────────────────────────────────
     for (int g = 0; g <= 4; g++) {
       final v = maxVal * g / 4;
       final y = yOf(v);
@@ -653,7 +854,6 @@ class _MonthlySpendLinePainter extends CustomPainter {
       tp.paint(canvas, Offset(0, y - 5));
     }
 
-    // ── Month labels on X axis ───────────────────────────────
     for (int i = 0; i < points.length; i++) {
       final tp = TextPainter(
         text: TextSpan(text: points[i].month, style: labelStyle),
@@ -662,7 +862,6 @@ class _MonthlySpendLinePainter extends CustomPainter {
       tp.paint(canvas, Offset(xOf(i) - tp.width / 2, size.height - 14));
     }
 
-    // ── Budget line (dashed purple) ──────────────────────────
     final budgetPts = <Offset>[
       for (int i = 0; i < points.length; i++)
         Offset(xOf(i), yOf(points[i].budget)),
@@ -697,7 +896,6 @@ class _MonthlySpendLinePainter extends CustomPainter {
       }
     }
 
-    // ── Spent line (solid teal) ──────────────────────────────
     final spentPts = <Offset>[
       for (int i = 0; i < points.length; i++)
         Offset(xOf(i), yOf(points[i].spent)),
@@ -744,8 +942,7 @@ class _MonthlySpendLinePainter extends CustomPainter {
     for (final pt in spentPts) {
       canvas.drawCircle(pt, 3, Paint()..color = AppColors.accent);
       canvas.drawCircle(
-          pt,
-          3,
+          pt, 3,
           Paint()
             ..color = AppColors.text
             ..style = PaintingStyle.stroke
@@ -758,17 +955,17 @@ class _MonthlySpendLinePainter extends CustomPainter {
 }
 
 // ─────────────────────────────────────────────────────────────
-// High Priority section: donut on left, balance cards on right
+// High Priority section
 // ─────────────────────────────────────────────────────────────
 class _HighPrioritySection extends StatelessWidget {
   final List<_HighPriorityBreakdown> items;
-  final double schoolTotal;
-  final double healthTotal;
+  final double academicsTotal;
+  final double discretionaryTotal;
 
   const _HighPrioritySection({
     required this.items,
-    required this.schoolTotal,
-    required this.healthTotal,
+    required this.academicsTotal,
+    required this.discretionaryTotal,
   });
 
   @override
@@ -776,27 +973,24 @@ class _HighPrioritySection extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Expanded(
-          flex: 7,
-          child: _HighPriorityDonut(items: items),
-        ),
+        Expanded(flex: 7, child: _HighPriorityDonut(items: items)),
         const SizedBox(width: 8),
         Expanded(
           flex: 3,
           child: Column(
             children: [
               _BalanceCard(
-                label: 'School',
+                label: 'Academics',
                 icon: Icons.school_rounded,
                 color: const Color(0xFF9B88E8),
-                total: schoolTotal > 0 ? schoolTotal : null,
+                total: academicsTotal > 0 ? academicsTotal : null,
               ),
               const SizedBox(height: 10),
               _BalanceCard(
-                label: 'Health',
-                icon: Icons.favorite_rounded,
-                color: const Color(0xFF3BBFA3),
-                total: healthTotal > 0 ? healthTotal : null,
+                label: 'Discretionary',
+                icon: Icons.shopping_bag_rounded,
+                color: const Color(0xFF4A90D9),
+                total: discretionaryTotal > 0 ? discretionaryTotal : null,
               ),
             ],
           ),
@@ -806,9 +1000,6 @@ class _HighPrioritySection extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────────────────────────────────────
-// Small rounded balance card
-// ─────────────────────────────────────────────────────────────
 class _BalanceCard extends StatelessWidget {
   final String label;
   final IconData icon;
@@ -840,14 +1031,13 @@ class _BalanceCard extends StatelessWidget {
             children: [
               Icon(icon, size: 11, color: color),
               const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+          Text(label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  )),
             ],
           ),
           const SizedBox(height: 4),
@@ -860,25 +1050,16 @@ class _BalanceCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            'Total spent',
-            style: TextStyle(
-              color: AppColors.text.withOpacity(0.4),
-              fontSize: 10,
-            ),
-          ),
+          Text('Total spent',
+              style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 10)),
         ],
       ),
     );
   }
 }
 
-// ─────────────────────────────────────────────────────────────
-// High Priority donut + legend
-// ─────────────────────────────────────────────────────────────
 class _HighPriorityDonut extends StatelessWidget {
   final List<_HighPriorityBreakdown> items;
-
   const _HighPriorityDonut({required this.items});
 
   @override
@@ -906,30 +1087,21 @@ class _HighPriorityDonut extends StatelessWidget {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  Text(
-                    'Total',
-                    style: TextStyle(
-                      color: AppColors.text.withOpacity(0.6),
-                      fontSize: 9,
-                    ),
-                  ),
+                  Text('Total',
+                      style: TextStyle(
+                        color: AppColors.text.withOpacity(0.6),
+                        fontSize: 9,
+                      )),
                 ],
               ),
             ),
           ),
         ),
-
         const SizedBox(width: 10),
-
         Expanded(
           child: isEmpty
-              ? Text(
-                  'No expenses\nadded yet',
-                  style: TextStyle(
-                    color: AppColors.text.withOpacity(0.3),
-                    fontSize: 12,
-                  ),
-                )
+              ? Text('No expenses\nadded yet',
+                  style: TextStyle(color: AppColors.text.withOpacity(0.3), fontSize: 12))
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: items
@@ -938,27 +1110,22 @@ class _HighPriorityDonut extends StatelessWidget {
                             child: Row(
                               children: [
                                 Container(
-                                  width: 8,
-                                  height: 8,
+                                  width: 8, height: 8,
                                   decoration: BoxDecoration(
-                                    color: item.color,
-                                    shape: BoxShape.circle,
-                                  ),
+                                      color: item.color, shape: BoxShape.circle),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        item.label,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: AppColors.text,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
+                                      Text(item.label,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: AppColors.text,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          )),
                                       Text(
                                         '₱${item.amount.toStringAsFixed(0)}  ·  ${(item.amount / total * 100).round()}%',
                                         overflow: TextOverflow.ellipsis,
@@ -984,7 +1151,6 @@ class _HighPriorityDonut extends StatelessWidget {
 class _HighPriorityDonutPainter extends CustomPainter {
   final List<_HighPriorityBreakdown> items;
   final double total;
-
   const _HighPriorityDonutPainter({required this.items, required this.total});
 
   @override
@@ -1026,7 +1192,6 @@ class _HighPriorityDonutPainter extends CustomPainter {
 // ─────────────────────────────────────────────────────────────
 class _SavingsLineChart extends StatelessWidget {
   final List<SavingsPoint> points;
-
   const _SavingsLineChart({required this.points});
 
   @override
@@ -1043,7 +1208,6 @@ class _SavingsLineChart extends StatelessWidget {
 
 class _SavingsLinePainter extends CustomPainter {
   final List<SavingsPoint> points;
-
   const _SavingsLinePainter({required this.points});
 
   @override
@@ -1149,9 +1313,7 @@ class _SavingsLinePainter extends CustomPainter {
 
     for (final pt in pts) {
       canvas.drawCircle(pt, 3, Paint()..color = AppColors.accent);
-      canvas.drawCircle(
-          pt,
-          3,
+      canvas.drawCircle(pt, 3,
           Paint()
             ..color = AppColors.text
             ..style = PaintingStyle.stroke
@@ -1164,12 +1326,11 @@ class _SavingsLinePainter extends CustomPainter {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Empty state — inside navy section card (background only)
+// Empty state (background cards)
 // ─────────────────────────────────────────────────────────────
 class _EmptyState extends StatelessWidget {
   final IconData icon;
   final String message;
-
   const _EmptyState({required this.icon, required this.message});
 
   @override
@@ -1184,6 +1345,7 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               message,
+              textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.text.withOpacity(0.3), fontSize: 13),
             ),
           ],
