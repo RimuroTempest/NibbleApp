@@ -49,7 +49,8 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
 // ── Linked cost ───────────────────────────────────────────
   bool                  _addCost      = false;
   final _costCtrl       = TextEditingController();
-
+  Map<String, dynamic>? _selectedBudgetCategory;
+  WalletExpenseCategory _walletExpenseLine = WalletExpenseCategory.food;
 
   late AnimationController _fadeCtrl;
   late Animation<double>   _fadeAnim;
@@ -85,7 +86,7 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
 
     // ── Linked expense ─────────────────────────────────────
     String? linkedExpenseId;
-    if (_addCost && _costCtrl.text.trim().isNotEmpty) {
+    if (_addCost && _costCtrl.text.trim().isNotEmpty && _selectedBudgetCategory != null) {
       final amount = double.tryParse(_costCtrl.text.trim());
       if (amount != null && amount > 0) {
         linkedExpenseId = 'exp_$taskId';
@@ -101,11 +102,16 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
           dateRange:  dateRange,
           dueDate:    _deadlineDate,
           status:     WalletExpenseStatus.unpaid,
-          icon:       WalletExpenseCategory.school.icon,
-          iconColor:  WalletExpenseCategory.school.color,
-          category:   WalletExpenseCategory.school,
-          taskId:     linkedExpenseId,
-          deductFrom: DeductFrom.academics,
+          icon:       _walletExpenseLine.icon,
+          iconColor:  _walletExpenseLine.color,
+          category:   _walletExpenseLine,
+          taskId:     taskId,
+          deductFrom: _selectedBudgetCategory!['type'] == 'built-in'
+              ? _selectedBudgetCategory!['deductFrom'] as DeductFrom
+              : DeductFrom.doNotDeduct,
+          customBudgetKey: _selectedBudgetCategory!['type'] == 'custom'
+              ? _selectedBudgetCategory!['key'] as String
+              : null,
         ));
       }
     }
@@ -353,7 +359,19 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet>
                     _CostSection(
                       addCost:  _addCost,
                       costCtrl: _costCtrl,
-                      onToggle: (v) => setState(() => _addCost = v),
+                      onToggle: (v) => setState(() {
+                        _addCost = v;
+                        if (v) {
+                          final opts = WalletStore.instance.deductFromPickerCategories;
+                          _selectedBudgetCategory =
+                              opts.isNotEmpty ? opts.first : null;
+                        }
+                      }),
+                      selectedBudgetCategory: _selectedBudgetCategory,
+                      onBudgetCategoryChanged: (d) => setState(() => _selectedBudgetCategory = d),
+                      walletExpenseLine: _walletExpenseLine,
+                      onWalletExpenseLineChanged: (c) =>
+                          setState(() => _walletExpenseLine = c),
                     ),
 
                     const SizedBox(height: 16),
@@ -1860,11 +1878,19 @@ class _CostSection extends StatelessWidget {
   final bool addCost;
   final TextEditingController costCtrl;
   final ValueChanged<bool> onToggle;
+  final Map<String, dynamic>? selectedBudgetCategory;
+  final ValueChanged<Map<String, dynamic>> onBudgetCategoryChanged;
+  final WalletExpenseCategory walletExpenseLine;
+  final ValueChanged<WalletExpenseCategory> onWalletExpenseLineChanged;
 
   const _CostSection({
     required this.addCost,
     required this.costCtrl,
     required this.onToggle,
+    required this.selectedBudgetCategory,
+    required this.onBudgetCategoryChanged,
+    required this.walletExpenseLine,
+    required this.onWalletExpenseLineChanged,
   });
 
   @override
@@ -1945,6 +1971,92 @@ class _CostSection extends StatelessWidget {
                       ),
                     ),
                   ]),
+                ),
+                const SizedBox(height: 12),
+                Text('Expense category',
+                    style: TextStyle(color: AppColors.subtitle, fontSize: 11,
+                        fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: WalletExpenseCategory.values.map((c) {
+                      final sel = walletExpenseLine == c;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(c.label,
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                                  color: sel ? c.color : AppColors.text.withOpacity(0.45))),
+                          selected: sel,
+                          onSelected: (_) => onWalletExpenseLineChanged(c),
+                          selectedColor: c.color.withOpacity(0.22),
+                          backgroundColor: AppColors.text.withOpacity(0.06),
+                          side: BorderSide(
+                            color: sel ? c.color.withOpacity(0.55) : AppColors.text.withOpacity(0.08),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text('Deduct From',
+                    style: TextStyle(color: AppColors.subtitle, fontSize: 11,
+                        fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                const SizedBox(height: 8),
+                ListenableBuilder(
+                  listenable: WalletStore.instance,
+                  builder: (context, _) {
+                    final cats = WalletStore.instance.deductFromPickerCategories;
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: cats.map((cat) {
+                        final isSel = selectedBudgetCategory != null &&
+                            selectedBudgetCategory!['type'] == cat['type'] &&
+                            (cat['type'] == 'built-in'
+                                ? selectedBudgetCategory!['deductFrom'] == cat['deductFrom']
+                                : selectedBudgetCategory!['key'] == cat['key']);
+                        final color = cat['type'] == 'built-in'
+                            ? (cat['deductFrom'] as DeductFrom).color
+                            : Color(cat['colorValue'] as int);
+                        final icon = cat['type'] == 'built-in'
+                            ? (cat['deductFrom'] as DeductFrom).icon
+                            : IconData(cat['iconCode'] as int, fontFamily: 'MaterialIcons');
+                        final name = cat['name'] as String;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: GestureDetector(
+                            onTap: () => onBudgetCategoryChanged(cat),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 130),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: isSel ? color.withOpacity(0.18) : AppColors.text.withOpacity(0.05),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isSel ? color.withOpacity(0.55) : AppColors.text.withOpacity(0.10),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(icon, size: 14, color: isSel ? color : AppColors.text.withOpacity(0.4)),
+                                  const SizedBox(width: 6),
+                                  Text(name, style: TextStyle(color: isSel ? color : AppColors.text.withOpacity(0.5), fontSize: 12, fontWeight: isSel ? FontWeight.w700 : FontWeight.w500)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  );
+                  },
                 ),
               ],
             ),

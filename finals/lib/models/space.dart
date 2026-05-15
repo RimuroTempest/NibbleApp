@@ -7,13 +7,17 @@ import '../constants/app_colors.dart';
 // ─────────────────────────────────────────────────────────────
 class SpaceAttachment {
   final String name;
+  final String path;
 
-  SpaceAttachment({required this.name});
+  SpaceAttachment({required this.name, required this.path});
 
-  Map<String, dynamic> toJson() => {'name': name};
+  Map<String, dynamic> toJson() => {'name': name, 'path': path};
 
   factory SpaceAttachment.fromJson(Map<String, dynamic> j) =>
-      SpaceAttachment(name: (j['name'] as String?) ?? '');
+      SpaceAttachment(
+        name: (j['name'] as String?) ?? '',
+        path: (j['path'] as String?) ?? '',
+      );
 
   String get type {
     final ext =

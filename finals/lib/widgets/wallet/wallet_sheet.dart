@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../constants/colors.dart';
-import '../../store/wallet_store.dart' show SavingsEntry, WalletStore;
+import '../../store/wallet_store.dart';
 import '../../constants/app_colors.dart';
 
 // ─────────────────────────────────────────────────────────────
 // DeductFrom — where the money for an expense comes from
 // ─────────────────────────────────────────────────────────────
 enum DeductFrom {
+  perDiem,
   academics,
   discretionary,
   savings,
@@ -14,28 +16,46 @@ enum DeductFrom {
 
   String get label {
     switch (this) {
-      case DeductFrom.academics:    return 'Academics';
-      case DeductFrom.discretionary: return 'Discretionary';
-      case DeductFrom.savings:      return 'Savings';
-      case DeductFrom.doNotDeduct:  return 'Do Not Deduct';
+      case DeductFrom.perDiem:
+        return 'Per Diem';
+      case DeductFrom.academics:
+        return 'Academics';
+      case DeductFrom.discretionary:
+        return 'Discretionary';
+      case DeductFrom.savings:
+        return 'Savings';
+      case DeductFrom.doNotDeduct:
+        return 'Others';
     }
   }
 
   IconData get icon {
     switch (this) {
-      case DeductFrom.academics:    return Icons.school_rounded;
-      case DeductFrom.discretionary: return Icons.shopping_bag_rounded;
-      case DeductFrom.savings:      return Icons.savings_rounded;
-      case DeductFrom.doNotDeduct:  return Icons.money_off_rounded;
+      case DeductFrom.perDiem:
+        return Icons.fastfood_rounded;
+      case DeductFrom.academics:
+        return Icons.school_rounded;
+      case DeductFrom.discretionary:
+        return Icons.shopping_bag_rounded;
+      case DeductFrom.savings:
+        return Icons.savings_rounded;
+      case DeductFrom.doNotDeduct:
+        return Icons.money_off_rounded;
     }
   }
 
   Color get color {
     switch (this) {
-      case DeductFrom.academics:    return const Color(0xFF9B88E8);
-      case DeductFrom.discretionary: return AppColors.link;
-      case DeductFrom.savings:      return const Color(0xFF3BBFA3);
-      case DeductFrom.doNotDeduct:  return AppColors.subtitle;
+      case DeductFrom.perDiem:
+        return const Color(0xFFE87070);
+      case DeductFrom.academics:
+        return const Color(0xFF9B88E8);
+      case DeductFrom.discretionary:
+        return AppColors.link;
+      case DeductFrom.savings:
+        return const Color(0xFF3BBFA3);
+      case DeductFrom.doNotDeduct:
+        return AppColors.subtitle;
     }
   }
 
@@ -43,10 +63,16 @@ enum DeductFrom {
 
   static DeductFrom fromString(String? s) {
     switch (s) {
-      case 'academics':     return DeductFrom.academics;
-      case 'discretionary': return DeductFrom.discretionary;
-      case 'savings':       return DeductFrom.savings;
-      default:              return DeductFrom.doNotDeduct;
+      case 'perDiem':
+        return DeductFrom.perDiem;
+      case 'academics':
+        return DeductFrom.academics;
+      case 'discretionary':
+        return DeductFrom.discretionary;
+      case 'savings':
+        return DeductFrom.savings;
+      default:
+        return DeductFrom.doNotDeduct;
     }
   }
 }
@@ -58,44 +84,132 @@ enum WalletExpenseStatus { overdue, unpaid, paid }
 
 enum WalletExpenseCategory {
   food,
-  transport,
-  school,
-  health,
-  other;
+  transportation,
+  bills,
+  entertainment,
+  shopping,
+  others;
 
   bool get isHighPriority =>
-      this == WalletExpenseCategory.school ||
-      this == WalletExpenseCategory.health;
+      this == WalletExpenseCategory.bills ||
+      this == WalletExpenseCategory.transportation;
 
   IconData get icon {
     switch (this) {
-      case WalletExpenseCategory.food:      return Icons.fastfood_rounded;
-      case WalletExpenseCategory.transport: return Icons.directions_bus_rounded;
-      case WalletExpenseCategory.school:    return Icons.school_rounded;
-      case WalletExpenseCategory.health:    return Icons.favorite_rounded;
-      case WalletExpenseCategory.other:     return Icons.receipt_long_rounded;
+      case WalletExpenseCategory.food:
+        return Icons.restaurant_rounded;
+      case WalletExpenseCategory.transportation:
+        return Icons.directions_bus_rounded;
+      case WalletExpenseCategory.bills:
+        return Icons.receipt_long_rounded;
+      case WalletExpenseCategory.entertainment:
+        return Icons.movie_filter_rounded;
+      case WalletExpenseCategory.shopping:
+        return Icons.shopping_bag_rounded;
+      case WalletExpenseCategory.others:
+        return Icons.edit_note_rounded;
     }
   }
 
   Color get color {
     switch (this) {
-      case WalletExpenseCategory.food:      return const Color(0xFFE87070);
-      case WalletExpenseCategory.transport: return AppColors.link;
-      case WalletExpenseCategory.school:    return const Color(0xFF9B88E8);
-      case WalletExpenseCategory.health:    return const Color(0xFF3BBFA3);
-      case WalletExpenseCategory.other:     return AppColors.icon;
+      case WalletExpenseCategory.food:
+        return const Color(0xFFE87070);
+      case WalletExpenseCategory.transportation:
+        return AppColors.link;
+      case WalletExpenseCategory.bills:
+        return const Color(0xFF9B88E8);
+      case WalletExpenseCategory.entertainment:
+        return const Color(0xFFE8A870);
+      case WalletExpenseCategory.shopping:
+        return const Color(0xFFF5A623);
+      case WalletExpenseCategory.others:
+        return AppColors.icon;
     }
   }
 
   String get label {
     switch (this) {
-      case WalletExpenseCategory.food:      return 'Food';
-      case WalletExpenseCategory.transport: return 'Transport';
-      case WalletExpenseCategory.school:    return 'School';
-      case WalletExpenseCategory.health:    return 'Health';
-      case WalletExpenseCategory.other:     return 'Other';
+      case WalletExpenseCategory.food:
+        return 'Food';
+      case WalletExpenseCategory.transportation:
+        return 'Transportation';
+      case WalletExpenseCategory.bills:
+        return 'Bills';
+      case WalletExpenseCategory.entertainment:
+        return 'Entertainment';
+      case WalletExpenseCategory.shopping:
+        return 'Shopping';
+      case WalletExpenseCategory.others:
+        return 'Others';
     }
   }
+
+  String get uiListLabel => label;
+}
+
+WalletExpenseCategory _walletExpenseCategoryFromJson(dynamic raw) {
+  if (raw is String) {
+    if (raw == 'transport') return WalletExpenseCategory.transportation;
+    if (raw == 'other') return WalletExpenseCategory.others;
+    for (final v in WalletExpenseCategory.values) {
+      if (v.name == raw) return v;
+    }
+    return WalletExpenseCategory.others;
+  }
+  final catIndex = (raw as num?)?.toInt() ?? 4;
+  // Legacy int layout (5 values): food, transport, school, health, other
+  if (catIndex >= 0 && catIndex <= 4) {
+    const legacy = <WalletExpenseCategory>[
+      WalletExpenseCategory.food,
+      WalletExpenseCategory.transportation,
+      WalletExpenseCategory.bills,
+      WalletExpenseCategory.entertainment,
+      WalletExpenseCategory.others,
+    ];
+    return legacy[catIndex];
+  }
+  if (catIndex >= 0 && catIndex < WalletExpenseCategory.values.length) {
+    return WalletExpenseCategory.values[catIndex];
+  }
+  return WalletExpenseCategory.others;
+}
+
+bool expenseUsesBudgetBucket(WalletExpense e) =>
+    e.customBudgetKey != null || e.deductFrom != DeductFrom.doNotDeduct;
+
+class BudgetDeductUi {
+  final String label;
+  final Color color;
+  final IconData icon;
+  const BudgetDeductUi(this.label, this.color, this.icon);
+}
+
+BudgetDeductUi budgetDeductUiForExpense(WalletExpense e) {
+  final key = e.customBudgetKey;
+  if (key != null) {
+    for (final c in WalletStore.instance.customCategories) {
+      if (c['key'] == key) {
+        return BudgetDeductUi(
+          c['name'] as String? ?? 'Custom',
+          Color(c['colorValue'] as int? ?? 0xFF9B88E8),
+          IconData(
+            c['iconCode'] as int? ?? Icons.folder_rounded.codePoint,
+            fontFamily: 'MaterialIcons',
+          ),
+        );
+      }
+    }
+    return const BudgetDeductUi('Custom', Color(0xFF9B88E8), Icons.folder_rounded);
+  }
+  return BudgetDeductUi(e.deductFrom.label, e.deductFrom.color, e.deductFrom.icon);
+}
+
+bool _budgetCategoryEquals(Map<String, dynamic> a, Map<String, dynamic> b) {
+  if (a['type'] != b['type']) return false;
+  return a['type'] == 'built-in'
+      ? a['deductFrom'] == b['deductFrom']
+      : a['key'] == b['key'];
 }
 
 enum _WalletSortBy { dueDate, amount, status, category }
@@ -118,6 +232,8 @@ class WalletExpense {
   final DeductFrom deductFrom;
   /// Key for user-added custom budget categories (null for built-in DeductFrom).
   final String? customBudgetKey;
+  /// User-defined label for Big Budget Event flow (e.g. "Tuition Fee"); unrelated to [category] chips.
+  final String? bigBudgetCategory;
 
   const WalletExpense({
     required this.id,
@@ -130,11 +246,12 @@ class WalletExpense {
     this.savingNote,
     this.dueDate,
     this.paidAt,
-    this.category = WalletExpenseCategory.other,
+    this.category = WalletExpenseCategory.others,
     this.taskId,
     this.eventId,
     this.deductFrom = DeductFrom.doNotDeduct,
     this.customBudgetKey,
+    this.bigBudgetCategory,
   });
 
   WalletExpense copyWith({
@@ -157,6 +274,8 @@ class WalletExpense {
     DeductFrom? deductFrom,
     String? customBudgetKey,
     bool clearCustomBudgetKey = false,
+    String? bigBudgetCategory,
+    bool clearBigBudgetCategory = false,
   }) {
     return WalletExpense(
       id:        id        ?? this.id,
@@ -174,6 +293,7 @@ class WalletExpense {
       eventId:   clearEventId ? null : (eventId ?? this.eventId),
       deductFrom: deductFrom ?? this.deductFrom,
       customBudgetKey: clearCustomBudgetKey ? null : (customBudgetKey ?? this.customBudgetKey),
+      bigBudgetCategory: clearBigBudgetCategory ? null : (bigBudgetCategory ?? this.bigBudgetCategory),
     );
   }
 
@@ -186,7 +306,7 @@ class WalletExpense {
     'icon':      icon.codePoint,
     'iconFontFamily': icon.fontFamily,
     'iconColor': iconColor.value,
-    'category':  category.index,
+    'category':  category.name,
     'deductFrom': deductFrom.name,
     if (paidAt != null) 'paidAt': paidAt!.toIso8601String(),
     if (savingNote != null) 'savingNote': savingNote,
@@ -194,6 +314,8 @@ class WalletExpense {
     if (taskId != null) 'taskId': taskId,
     if (eventId != null) 'eventId': eventId,
     if (customBudgetKey != null) 'customBudgetKey': customBudgetKey,
+    if (bigBudgetCategory != null && bigBudgetCategory!.trim().isNotEmpty)
+      'bigBudgetCategory': bigBudgetCategory!.trim(),
   };
 
   factory WalletExpense.fromJson(Map<String, dynamic> json) {
@@ -207,9 +329,7 @@ class WalletExpense {
       try { dueDate = DateTime.parse(dueDateRaw); } catch (_) {}
     }
 
-    final catIndex = (json['category'] as num?)?.toInt() ?? 4;
-    final category = WalletExpenseCategory.values[
-        catIndex.clamp(0, WalletExpenseCategory.values.length - 1)];
+    final category = _walletExpenseCategoryFromJson(json['category']);
 
     DateTime? paidAt;
     final paidAtRaw = json['paidAt'] as String?;
@@ -239,6 +359,7 @@ class WalletExpense {
       eventId:    json['eventId'] as String?,
       deductFrom: DeductFrom.fromString(json['deductFrom'] as String?),
       customBudgetKey: json['customBudgetKey'] as String?,
+      bigBudgetCategory: json['bigBudgetCategory'] as String?,
     );
   }
 }
@@ -290,8 +411,29 @@ class WalletSheet extends StatefulWidget {
 class _WalletSheetState extends State<WalletSheet> {
   static const double _headerHeight = 148.0;
 
-  _WalletSortBy _upcomingSort = _WalletSortBy.dueDate;
+  static String _categorySortKey(WalletExpense e) {
+    final t = e.bigBudgetCategory?.trim();
+    if (t != null && t.isNotEmpty) return t.toLowerCase();
+    return e.category.uiListLabel;
+  }
+_WalletSortBy _upcomingSort = _WalletSortBy.dueDate;
   _WalletSortBy _recentSort   = _WalletSortBy.dueDate;
+
+  @override
+  void initState() {
+    super.initState();
+    WalletStore.instance.addListener(_onStoreChanged);
+  }
+
+  void _onStoreChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    WalletStore.instance.removeListener(_onStoreChanged);
+    super.dispose();
+  }
 
   List<WalletExpense> _sorted(List<WalletExpense> list, _WalletSortBy sort) {
     final copy = List<WalletExpense>.from(list);
@@ -313,7 +455,7 @@ class _WalletSheetState extends State<WalletSheet> {
         };
         copy.sort((a, b) => order[a.status]!.compareTo(order[b.status]!));
       case _WalletSortBy.category:
-        copy.sort((a, b) => a.category.label.compareTo(b.category.label));
+        copy.sort((a, b) => _categorySortKey(a).compareTo(_categorySortKey(b)));
     }
     return copy;
   }
@@ -369,18 +511,29 @@ void _openAddExpense() {
 
   @override
   Widget build(BuildContext context) {
-    final sortedUpcoming = _sorted(widget.upcoming, _upcomingSort);
-    final sortedRecent   = _sorted(widget.recent,   _recentSort);
+    final allExpenses = WalletStore.instance.expenses;
+    final sortedUpcoming = _sorted([
+      for (int i = 0; i < allExpenses.length; i++)
+        if (allExpenses[i].status == WalletExpenseStatus.unpaid ||
+            allExpenses[i].status == WalletExpenseStatus.overdue)
+          IndexedExpense(expense: allExpenses[i], storeIndex: i),
+    ], _upcomingSort);
+    final sortedRecent = _sorted([
+      for (int i = 0; i < allExpenses.length; i++)
+        IndexedExpense(expense: allExpenses[i], storeIndex: i),
+    ], _recentSort);
 
     return CustomScrollView(
       controller: widget.scrollController,
-      physics: const ClampingScrollPhysics(),
+      physics: const ClampingScrollPhysics(
+      ),
       slivers: [
-        // ── Pinned header ──────────────────────────────────
-  
+     // header removed
 
-     // ── Recent Expenses ────────────────────────────────
-        SliverToBoxAdapter(child: const SizedBox(height: 12)),
+     // Upcoming Expenses removed
+
+        // ── Recent Expenses ────────────────────────────────
+        SliverToBoxAdapter(child: const SizedBox(height: 20)),
         SliverToBoxAdapter(
           child: _SheetSectionHeader(
             title: 'Recent Expenses',
@@ -406,8 +559,8 @@ void _openAddExpense() {
           SliverList(
             delegate: SliverChildBuilderDelegate(
               (context, i) {
-                final item = sortedRecent[i] as IndexedExpense;
-                final idx  = item.storeIndex;
+                final item = sortedRecent[i];
+                final idx  = item is IndexedExpense ? item.storeIndex : i;
                 return _ExpenseItem(
                   expense: item,
                   onTogglePaid: widget.onTogglePaid != null
@@ -765,19 +918,37 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
   final _nameController   = TextEditingController();
   final _amountController = TextEditingController();
   final _noteController   = TextEditingController();
+  final _othersDetailController = TextEditingController();
 
-  WalletExpenseCategory _category  = WalletExpenseCategory.food;
-  DeductFrom            _deductFrom = DeductFrom.doNotDeduct;
+  late WalletExpenseCategory _category;
+  Map<String, dynamic>? _selectedBudgetCategory;
   DateTime?             _dueDate;
 
   String? _nameError;
   String? _amountError;
+  String? _othersTypeError;
+
+  Map<String, dynamic>? _resolveBudgetBucket() {
+    final cats = WalletStore.instance.deductFromPickerCategories;
+    if (cats.isEmpty) return null;
+    final sel = _selectedBudgetCategory;
+    if (sel != null && cats.any((c) => _budgetCategoryEquals(c, sel))) return sel;
+    return cats.first;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _category = WalletExpenseCategory.transportation;
+    _selectedBudgetCategory = _resolveBudgetBucket();
+  }
 
   @override
   void dispose() {
     _nameController.dispose();
     _amountController.dispose();
     _noteController.dispose();
+    _othersDetailController.dispose();
     super.dispose();
   }
 
@@ -805,13 +976,23 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
   }
 
   void _submit() {
-    final name   = _nameController.text.trim();
     final amount = double.tryParse(_amountController.text.trim());
     bool valid   = true;
 
-    if (name.isEmpty) {
+    final isOthers = _category == WalletExpenseCategory.others;
+    final name = isOthers
+        ? _othersDetailController.text.trim()
+        : _nameController.text.trim();
+
+    if (!isOthers && name.isEmpty) {
       setState(() => _nameError = 'Enter a name');
       valid = false;
+    }
+    if (isOthers && name.isEmpty) {
+      setState(() => _othersTypeError = 'Describe this expense');
+      valid = false;
+    } else if (!isOthers) {
+      setState(() => _othersTypeError = null);
     }
     if (amount == null || amount <= 0) {
       setState(() => _amountError = 'Enter a valid amount');
@@ -819,12 +1000,14 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
     }
     if (!valid) return;
 
+    final bucket = _resolveBudgetBucket();
+
     final now = DateTime.now();
     final dateLabel = _dueDate != null
         ? '${_dueDate!.day}/${_dueDate!.month}/${_dueDate!.year}'
         : '${now.day}/${now.month}/${now.year}';
 
-    final expense = WalletExpense(
+   final expense = WalletExpense(
       id:        '${now.millisecondsSinceEpoch}',
       name:      name,
       amount:    amount!,
@@ -834,7 +1017,12 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
       icon:      _category.icon,
       iconColor: _category.color,
       category:  _category,
-      deductFrom: _deductFrom,
+      deductFrom: bucket != null && bucket['type'] == 'built-in'
+          ? bucket['deductFrom'] as DeductFrom
+          : DeductFrom.doNotDeduct,
+      customBudgetKey: bucket != null && bucket['type'] == 'custom'
+          ? bucket['key'] as String
+          : null,
       savingNote: _noteController.text.trim().isEmpty ? null : _noteController.text.trim(),
     );
 
@@ -901,16 +1089,30 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _FieldLabel(icon: Icons.label_rounded, label: 'Expense Name'),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _nameController,
-                    style: TextStyle(color: AppColors.text, fontSize: 15),
-                    textCapitalization: TextCapitalization.words,
-                    onChanged: (_) { if (_nameError != null) setState(() => _nameError = null); },
-                    decoration: _inputDecoration(hint: 'e.g. Lunch, Jeepney fare', errorText: _nameError),
-                  ),
-                  const SizedBox(height: 16),
+                  if (_category != WalletExpenseCategory.others) ...[
+                    _FieldLabel(icon: Icons.label_rounded, label: 'Expense Name'),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _nameController,
+                      style: TextStyle(color: AppColors.text, fontSize: 15),
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) { if (_nameError != null) setState(() => _nameError = null); },
+                      decoration: _inputDecoration(hint: 'e.g. Lunch, Jeepney fare', errorText: _nameError),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  if (_category == WalletExpenseCategory.others) ...[
+                    _FieldLabel(icon: Icons.edit_note_rounded, label: 'Specify type'),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _othersDetailController,
+                      style: TextStyle(color: AppColors.text, fontSize: 15),
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) { if (_othersTypeError != null) setState(() => _othersTypeError = null); },
+                      decoration: _inputDecoration(hint: 'e.g. Printer Ink', errorText: _othersTypeError),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   _FieldLabel(icon: Icons.attach_money_rounded, label: 'Amount'),
                   const SizedBox(height: 8),
                   TextField(
@@ -927,11 +1129,27 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
                   const SizedBox(height: 16),
                   _FieldLabel(icon: Icons.category_rounded, label: 'Category'),
                   const SizedBox(height: 8),
-                  _CategoryPicker(selected: _category, onChanged: (c) => setState(() => _category = c)),
+                  _CategoryPicker(
+                    selected: _category,
+                    onChanged: (c) => setState(() {
+                      _category = c;
+                      _nameError = null;
+                      _othersTypeError = null;
+                    }),
+                  ),
                   const SizedBox(height: 16),
-                  _FieldLabel(icon: Icons.account_balance_wallet_rounded, label: 'Deduct From'),
+                 _FieldLabel(icon: Icons.account_balance_wallet_rounded, label: 'Deduct From'),
                   const SizedBox(height: 8),
-                  _DeductFromPicker(selected: _deductFrom, onChanged: (d) => setState(() => _deductFrom = d)),
+                  ListenableBuilder(
+                    listenable: WalletStore.instance,
+                    builder: (context, _) {
+                      final effective = _resolveBudgetBucket();
+                      return _BudgetBucketPicker(
+                        selected: effective,
+                        onChanged: (m) => setState(() => _selectedBudgetCategory = m),
+                      );
+                    },
+                  ),
                   const SizedBox(height: 16),
                   _FieldLabel(icon: Icons.calendar_today_rounded, label: 'Due Date', optional: true),
                   const SizedBox(height: 8),
@@ -1013,23 +1231,39 @@ class _BigBudgetEventSheet extends StatefulWidget {
 }
 
 class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
-  final _nameController   = TextEditingController();
+  final _nameController = TextEditingController();
+  final _eventCategoryController = TextEditingController();
   final _amountController = TextEditingController();
-  final _noteController   = TextEditingController();
+  final _noteController = TextEditingController();
 
-  WalletExpenseCategory _category  = WalletExpenseCategory.school;
-  DeductFrom            _deductFrom = DeductFrom.academics;
+  Map<String, dynamic>? _selectedBudgetCategory;
   DateTime?             _dueDate;
   DateTime?             _deadline;
 
   String? _nameError;
+  String? _eventCategoryError;
   String? _amountError;
 
   static const _amber = Color(0xFFF5A623);
 
+  Map<String, dynamic>? _resolveBudgetBucket() {
+    final cats = WalletStore.instance.deductFromPickerCategories;
+    if (cats.isEmpty) return null;
+    final sel = _selectedBudgetCategory;
+    if (sel != null && cats.any((c) => _budgetCategoryEquals(c, sel))) return sel;
+    return cats.first;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedBudgetCategory = _resolveBudgetBucket();
+  }
+
   @override
   void dispose() {
     _nameController.dispose();
+    _eventCategoryController.dispose();
     _amountController.dispose();
     _noteController.dispose();
     super.dispose();
@@ -1079,12 +1313,18 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
   }
 
   void _submit() {
-    final name   = _nameController.text.trim();
     final amount = double.tryParse(_amountController.text.trim());
     bool valid   = true;
 
+    final name = _nameController.text.trim();
+    final eventCategory = _eventCategoryController.text.trim();
+
     if (name.isEmpty) {
       setState(() => _nameError = 'Enter a name for this expense');
+      valid = false;
+    }
+    if (eventCategory.isEmpty) {
+      setState(() => _eventCategoryError = 'Describe the type of big budget event');
       valid = false;
     }
     if (amount == null || amount <= 0) {
@@ -1092,6 +1332,8 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
       valid = false;
     }
     if (!valid) return;
+
+    final bucket = _resolveBudgetBucket();
 
     final now       = DateTime.now();
     final dateLabel = _dueDate != null
@@ -1105,12 +1347,18 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
       dateRange: dateLabel,
       dueDate:   _deadline ?? _dueDate,
       status:    WalletExpenseStatus.unpaid,
-      icon:      _category.icon,
-      iconColor: _category.color,
-      category:  _category,
-      deductFrom: _deductFrom,
+      icon:      Icons.bolt_rounded,
+      iconColor: _amber,
+      category:  WalletExpenseCategory.others,
+      deductFrom: bucket != null && bucket['type'] == 'built-in'
+          ? bucket['deductFrom'] as DeductFrom
+          : DeductFrom.doNotDeduct,
+      customBudgetKey: bucket != null && bucket['type'] == 'custom'
+          ? bucket['key'] as String
+          : null,
+      bigBudgetCategory: eventCategory,
       savingNote: _noteController.text.trim().isEmpty
-          ? 'Big Budget Event'
+          ? null
           : _noteController.text.trim(),
     );
 
@@ -1190,7 +1438,6 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Name
                     _FieldLabel(icon: Icons.label_rounded, label: 'Event Name'),
                     const SizedBox(height: 8),
                     TextField(
@@ -1198,9 +1445,8 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
                       style: TextStyle(color: AppColors.text, fontSize: 15),
                       textCapitalization: TextCapitalization.words,
                       onChanged: (_) { if (_nameError != null) setState(() => _nameError = null); },
-                      decoration: _inputDecoration(hint: 'e.g. School field trip, Tuition fee', accentColor: _amber, errorText: _nameError),
+                      decoration: _inputDecoration(hint: 'e.g. Spring enrollment, Summer trip', accentColor: _amber, errorText: _nameError),
                     ),
-
                     const SizedBox(height: 16),
 
                     // Amount
@@ -1224,17 +1470,37 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
 
                     const SizedBox(height: 16),
 
-                    // Category
-                    _FieldLabel(icon: Icons.category_rounded, label: 'Category'),
+                    _FieldLabel(icon: Icons.edit_note_rounded, label: 'Big Budget Event Category'),
                     const SizedBox(height: 8),
-                    _CategoryPicker(selected: _category, onChanged: (c) => setState(() => _category = c)),
+                    TextField(
+                      controller: _eventCategoryController,
+                      style: TextStyle(color: AppColors.text, fontSize: 15),
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) {
+                        if (_eventCategoryError != null) setState(() => _eventCategoryError = null);
+                      },
+                      decoration: _inputDecoration(
+                        hint: 'e.g. Tuition Fee, New Laptop, Vacation Trip',
+                        accentColor: _amber,
+                        errorText: _eventCategoryError,
+                      ),
+                    ),
 
                     const SizedBox(height: 16),
 
                     // Deduct from
-                    _FieldLabel(icon: Icons.account_balance_wallet_rounded, label: 'Deduct From'),
+                  _FieldLabel(icon: Icons.account_balance_wallet_rounded, label: 'Deduct From'),
                     const SizedBox(height: 8),
-                    _DeductFromPicker(selected: _deductFrom, onChanged: (d) => setState(() => _deductFrom = d)),
+                    ListenableBuilder(
+                      listenable: WalletStore.instance,
+                      builder: (context, _) {
+                        final effective = _resolveBudgetBucket();
+                        return _BudgetBucketPicker(
+                          selected: effective,
+                          onChanged: (m) => setState(() => _selectedBudgetCategory = m),
+                        );
+                      },
+                    ),
 
                     const SizedBox(height: 16),
 
@@ -1376,55 +1642,93 @@ class _BigBudgetEventSheetState extends State<_BigBudgetEventSheet> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// DeductFrom picker — horizontal chip row
+// Budget bucket picker (built-in + custom, positive balance only)
 // ─────────────────────────────────────────────────────────────
-class _DeductFromPicker extends StatelessWidget {
-  final DeductFrom selected;
-  final ValueChanged<DeductFrom> onChanged;
+class _BudgetBucketPicker extends StatelessWidget {
+  final Map<String, dynamic>? selected;
+  final ValueChanged<Map<String, dynamic>?> onChanged;
 
-  const _DeductFromPicker({required this.selected, required this.onChanged});
+  const _BudgetBucketPicker({required this.selected, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: DeductFrom.values.map((d) {
-          final isSel = d == selected;
+    return ListenableBuilder(
+      listenable: WalletStore.instance,
+      builder: (context, _) {
+        final cats = WalletStore.instance.deductFromPickerCategories;
+        if (cats.isEmpty) {
           return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GestureDetector(
-              onTap: () => onChanged(d),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 130),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isSel ? d.color.withOpacity(0.18) : AppColors.text.withOpacity(0.05),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isSel ? d.color.withOpacity(0.55) : AppColors.text.withOpacity(0.10),
-                    width: 1.2,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(d.icon, size: 14,
-                        color: isSel ? d.color : AppColors.text.withOpacity(0.4)),
-                    const SizedBox(width: 6),
-                    Text(d.label,
-                        style: TextStyle(
-                          color: isSel ? d.color : AppColors.text.withOpacity(0.5),
-                          fontSize: 12,
-                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                        )),
-                  ],
-                ),
-              ),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              'No budget buckets with available balance.',
+              style: TextStyle(color: AppColors.text.withOpacity(0.45), fontSize: 12),
             ),
           );
-        }).toList(),
-      ),
+        }
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: cats.map((cat) {
+              final isSel =
+                  selected != null && _budgetCategoryEquals(cat, selected!);
+              final color = cat['type'] == 'built-in'
+                  ? (cat['deductFrom'] as DeductFrom).color
+                  : Color((cat['colorValue'] as num?)?.toInt() ?? 0xFF9B88E8);
+              final icon = cat['type'] == 'built-in'
+                  ? (cat['deductFrom'] as DeductFrom).icon
+                  : IconData(
+                      (cat['iconCode'] as num?)?.toInt() ??
+                          Icons.folder_rounded.codePoint,
+                      fontFamily: 'MaterialIcons',
+                    );
+              final name = cat['name'] as String;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  onTap: () => onChanged(cat),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 130),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isSel
+                          ? color.withOpacity(0.18)
+                          : AppColors.text.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isSel
+                            ? color.withOpacity(0.55)
+                            : AppColors.text.withOpacity(0.10),
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon,
+                            size: 14,
+                            color: isSel ? color : AppColors.text.withOpacity(0.4)),
+                        const SizedBox(width: 6),
+                        Text(
+                          name,
+                          style: TextStyle(
+                            color: isSel
+                                ? color
+                                : AppColors.text.withOpacity(0.5),
+                            fontSize: 12,
+                            fontWeight:
+                                isSel ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        );
+      },
     );
   }
 }
@@ -1954,6 +2258,7 @@ class _ExpenseItemState extends State<_ExpenseItem> {
   @override
   Widget build(BuildContext context) {
     final e = widget.expense;
+    final deductUi = expenseUsesBudgetBucket(e) ? budgetDeductUiForExpense(e) : null;
     return GestureDetector(
       onTap: () => _openDetail(context),
       onTapDown: (_) => setState(() => _pressed = true),
@@ -2002,9 +2307,24 @@ class _ExpenseItemState extends State<_ExpenseItem> {
                       children: [
                         Text('₱${e.amount.toStringAsFixed(2)}',
                             style: TextStyle(color: AppColors.bg, fontSize: 13, fontWeight: FontWeight.w600)),
-                        if (e.savingNote != null) ...[
+                        if (e.bigBudgetCategory != null && e.bigBudgetCategory!.trim().isNotEmpty) ...[
                           Text(' – ', style: TextStyle(color: AppColors.icon, fontSize: 12)),
-                          Text(e.savingNote!, style: TextStyle(color: AppColors.icon, fontSize: 11)),
+                          Expanded(
+                            child: Text(
+                              e.bigBudgetCategory!.trim(),
+                              style: TextStyle(color: AppColors.icon, fontSize: 11),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ] else if (e.savingNote != null) ...[
+                          Text(' – ', style: TextStyle(color: AppColors.icon, fontSize: 12)),
+                          Expanded(
+                            child: Text(
+                              e.savingNote!,
+                              style: TextStyle(color: AppColors.icon, fontSize: 11),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ],
                       ],
                     ),
@@ -2014,22 +2334,21 @@ class _ExpenseItemState extends State<_ExpenseItem> {
                         Icon(Icons.access_time_rounded, size: 11, color: AppColors.icon),
                         const SizedBox(width: 3),
                         Text(e.dateRange, style: TextStyle(color: AppColors.icon, fontSize: 11)),
-                        // Deduct-from badge
-                        if (e.deductFrom != DeductFrom.doNotDeduct) ...[
+                        if (deductUi != null) ...[
                           const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                             decoration: BoxDecoration(
-                              color: e.deductFrom.color.withOpacity(0.12),
+                              color: deductUi.color.withOpacity(0.12),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(e.deductFrom.icon, size: 8, color: e.deductFrom.color),
+                                Icon(deductUi.icon, size: 8, color: deductUi.color),
                                 const SizedBox(width: 3),
-                                Text(e.deductFrom.label,
-                                    style: TextStyle(color: e.deductFrom.color, fontSize: 9, fontWeight: FontWeight.w600)),
+                                Text(deductUi.label,
+                                    style: TextStyle(color: deductUi.color, fontSize: 9, fontWeight: FontWeight.w600)),
                               ],
                             ),
                           ),
@@ -2070,7 +2389,11 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
     _status = widget.expense.status;
   }
 
-  Color get _catColor => widget.expense.category.color;
+  Color get _catColor {
+    final t = widget.expense.bigBudgetCategory?.trim();
+    if (t != null && t.isNotEmpty) return const Color(0xFFF5A623);
+    return widget.expense.category.color;
+  }
   Color get _statusColor {
     switch (_status) {
       case WalletExpenseStatus.overdue: return const Color(0xFFE87070);
@@ -2174,7 +2497,10 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
   Widget build(BuildContext context) {
     final e = widget.expense;
     final bottomPad = MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom;
-    final df = e.deductFrom;
+    return ListenableBuilder(
+      listenable: WalletStore.instance,
+      builder: (context, _) {
+        final deductUi = expenseUsesBudgetBucket(e) ? budgetDeductUiForExpense(e) : null;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
@@ -2206,21 +2532,32 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
                         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                         decoration: BoxDecoration(color: _catColor.withOpacity(0.18), borderRadius: BorderRadius.circular(20), border: Border.all(color: _catColor.withOpacity(0.4), width: 1)),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(e.category.icon, size: 11, color: _catColor),
+                          Icon(
+                            (e.bigBudgetCategory != null && e.bigBudgetCategory!.trim().isNotEmpty)
+                                ? Icons.bolt_rounded
+                                : e.category.icon,
+                            size: 11,
+                            color: _catColor,
+                          ),
                           const SizedBox(width: 6),
-                          Text(e.category.label, style: TextStyle(color: _catColor, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+                          Text(
+                            (e.bigBudgetCategory != null && e.bigBudgetCategory!.trim().isNotEmpty)
+                                ? e.bigBudgetCategory!.trim()
+                                : e.category.uiListLabel,
+                            style: TextStyle(color: _catColor, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2),
+                          ),
                         ]),
                       ),
                       const SizedBox(width: 8),
                       // Deduct-from badge
-                      if (df != DeductFrom.doNotDeduct)
+                      if (deductUi != null)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                          decoration: BoxDecoration(color: df.color.withOpacity(0.12), borderRadius: BorderRadius.circular(20), border: Border.all(color: df.color.withOpacity(0.3))),
+                          decoration: BoxDecoration(color: deductUi.color.withOpacity(0.12), borderRadius: BorderRadius.circular(20), border: Border.all(color: deductUi.color.withOpacity(0.3))),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(df.icon, size: 11, color: df.color),
+                            Icon(deductUi.icon, size: 11, color: deductUi.color),
                             const SizedBox(width: 5),
-                            Text('from ${df.label}', style: TextStyle(color: df.color, fontSize: 10.5, fontWeight: FontWeight.w600)),
+                            Text('from ${deductUi.label}', style: TextStyle(color: deductUi.color, fontSize: 10.5, fontWeight: FontWeight.w600)),
                           ]),
                         ),
                       const Spacer(),
@@ -2278,9 +2615,21 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
                   const SizedBox(height: 16),
                   _ExpenseInfoGrid(children: [
                     _ExpenseInfoTile(icon: Icons.attach_money_rounded, label: 'Amount', value: '₱${e.amount.toStringAsFixed(2)}', color: _catColor),
-                    _ExpenseInfoTile(icon: Icons.category_rounded, label: 'Category', value: e.category.label, color: _catColor),
+                    _ExpenseInfoTile(
+                      icon: Icons.category_rounded,
+                      label: (e.bigBudgetCategory != null && e.bigBudgetCategory!.trim().isNotEmpty)
+                          ? 'Event type'
+                          : 'Category',
+                      value: (e.bigBudgetCategory != null && e.bigBudgetCategory!.trim().isNotEmpty)
+                          ? e.bigBudgetCategory!.trim()
+                          : e.category.uiListLabel,
+                      color: _catColor,
+                    ),
                     _ExpenseInfoTile(icon: Icons.access_time_rounded, label: 'Date', value: e.dateRange, color: AppColors.icon),
-                    _ExpenseInfoTile(icon: df.icon, label: 'Deducted From', value: df.label, color: df.color),
+                    if (deductUi != null)
+                      _ExpenseInfoTile(icon: deductUi.icon, label: 'Deducted From', value: deductUi.label, color: deductUi.color)
+                    else
+                      _ExpenseInfoTile(icon: Icons.money_off_rounded, label: 'Deducted From', value: '—', color: AppColors.subtitle),
                     if (e.paidAt != null)
                       _ExpenseInfoTile(icon: Icons.check_circle_outline_rounded, label: 'Paid On',
                           value: '${e.paidAt!.day}/${e.paidAt!.month}/${e.paidAt!.year}', color: const Color(0xFF3BBFA3)),
@@ -2291,6 +2640,8 @@ class _ExpenseDetailSheetState extends State<_ExpenseDetailSheet> {
           ),
         ],
       ),
+    );
+      },
     );
   }
 }
@@ -2977,6 +3328,411 @@ class _LogTypeOptionState extends State<_LogTypeOption> {
           ],
         ),
       ),
+  );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Edit Custom Categories sheet — callable from Wallet screen
+// ─────────────────────────────────────────────────────────────
+void showEditCustomCategoriesSheet(BuildContext context) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => const _EditCustomCategoriesSheet(),
+  );
+}
+
+class _EditCustomCategoriesSheet extends StatefulWidget {
+  const _EditCustomCategoriesSheet();
+  @override State<_EditCustomCategoriesSheet> createState() => _EditCustomCategoriesSheetState();
+}
+
+class _EditCustomCategoriesSheetState extends State<_EditCustomCategoriesSheet> {
+  late List<Map<String, dynamic>> _cats;
+  bool _dirty = false;
+
+  static const _palette = [
+    Color(0xFF9B88E8), Color(0xFF3BBFA3), Color(0xFFE87070),
+    Color(0xFFE8D870), Color(0xFF4A90D9), Color(0xFFE8A870),
+    Color(0xFFF5A623), Color(0xFFB8E898),
+  ];
+  static const _icons = [
+    Icons.folder_rounded, Icons.star_rounded, Icons.favorite_rounded,
+    Icons.sports_esports_rounded, Icons.book_rounded, Icons.music_note_rounded,
+    Icons.directions_run_rounded, Icons.shopping_bag_rounded,
+    Icons.medical_services_rounded, Icons.home_rounded,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Deep copy so edits don't mutate store until Save
+    _cats = WalletStore.instance.customCategories.map((c) => {
+      'key':                c['key'],
+      'name':               c['name'],
+      'iconCode':           c['iconCode'],
+      'colorValue':         c['colorValue'],
+      'dailyAmount':        c['dailyAmount'],
+      // Runtime helpers
+      'icon':  IconData((c['iconCode'] as num).toInt(), fontFamily: 'MaterialIcons'),
+      'color': Color((c['colorValue'] as num).toInt()),
+    }).toList();
+  }
+
+  Future<void> _save() async {
+    final toSave = _cats.map((c) => {
+      'key':                c['key'],
+      'name':               c['name'],
+      'iconCode':           (c['icon'] as IconData).codePoint,
+      'colorValue':         (c['color'] as Color).value,
+      'dailyAmount':        c['dailyAmount'],
+    }).toList();
+    await WalletStore.instance.setCustomCategories(toSave);
+    if (mounted) Navigator.pop(context);
+  }
+
+  void _addNew() {
+    setState(() {
+      _dirty = true;
+      _cats.add({
+        'key':                'custom_${DateTime.now().millisecondsSinceEpoch}',
+        'name':               '',
+        'icon':               Icons.folder_rounded,
+        'iconCode':           Icons.folder_rounded.codePoint,
+        'color':              const Color(0xFF9B88E8),
+        'colorValue':         const Color(0xFF9B88E8).value,
+        'dailyAmount':        0.0,
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    return Container(
+      margin: EdgeInsets.fromLTRB(12, 0, 12, 24 + mq.padding.bottom),
+      constraints: BoxConstraints(maxHeight: mq.size.height * 0.88),
+      decoration: BoxDecoration(
+        color: AppColors.bgDeep,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: AppColors.text.withOpacity(0.08)),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, -4))],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Handle
+          Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 12),
+              decoration: BoxDecoration(color: AppColors.text.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
+          // Header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
+            child: Row(children: [
+              Container(width: 42, height: 42,
+                decoration: BoxDecoration(color: AppColors.accent.withOpacity(0.14), shape: BoxShape.circle, border: Border.all(color: AppColors.accent.withOpacity(0.3), width: 1.5)),
+                child: Icon(Icons.tune_rounded, color: AppColors.accent, size: 21)),
+              const SizedBox(width: 13),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Edit Categories', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.bold)),
+                Text('Manage your custom budget buckets', style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 12)),
+              ])),
+              GestureDetector(onTap: () => Navigator.pop(context),
+                child: Container(width: 32, height: 32, decoration: BoxDecoration(color: AppColors.text.withOpacity(0.07), shape: BoxShape.circle),
+                  child: Icon(Icons.close_rounded, color: AppColors.text.withOpacity(0.5), size: 17))),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          Divider(height: 1, color: AppColors.text.withOpacity(0.07)),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('When balances start building', style: TextStyle(color: AppColors.text, fontSize: 13, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text('Applies to Per Diem, Academics, Discretionary, Savings, and every custom bucket.', style: TextStyle(color: AppColors.text.withOpacity(0.42), fontSize: 11, height: 1.35)),
+              const SizedBox(height: 10),
+              GestureDetector(
+                onTap: () async {
+                  await WalletStore.instance.setCategoryAccrualFromMonthStart(true);
+                  if (mounted) setState(() {});
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8).withOpacity(0.12) : AppColors.bgMid,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8).withOpacity(0.35) : AppColors.text.withOpacity(0.08)),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.calendar_month_rounded, size: 16, color: WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8) : AppColors.text.withOpacity(0.45)),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('From 1st of this month', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8) : AppColors.text))),
+                    Icon(WalletStore.instance.categoryAccrualFromMonthStart ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, size: 16, color: WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8) : AppColors.text.withOpacity(0.25)),
+                  ]),
+                ),
+              ),
+              const SizedBox(height: 8),
+              GestureDetector(
+                onTap: () async {
+                  await WalletStore.instance.setCategoryAccrualFromMonthStart(false);
+                  if (mounted) setState(() {});
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: !WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8).withOpacity(0.12) : AppColors.bgMid,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: !WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8).withOpacity(0.35) : AppColors.text.withOpacity(0.08)),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.flag_rounded, size: 16, color: !WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8) : AppColors.text.withOpacity(0.45)),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('From wallet setup date', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: !WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8) : AppColors.text))),
+                    Icon(!WalletStore.instance.categoryAccrualFromMonthStart ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, size: 16, color: !WalletStore.instance.categoryAccrualFromMonthStart ? const Color(0xFF9B88E8) : AppColors.text.withOpacity(0.25)),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+
+          // List
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Column(children: [
+                if (_cats.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Column(children: [
+                      Icon(Icons.folder_open_rounded, size: 40, color: AppColors.text.withOpacity(0.15)),
+                      const SizedBox(height: 10),
+                      Text('No custom categories yet', style: TextStyle(color: AppColors.text.withOpacity(0.35), fontSize: 13)),
+                    ]),
+                  ),
+                ..._cats.asMap().entries.map((entry) {
+                  final i   = entry.key;
+                  final cat = entry.value;
+                  return _EditCatCard(
+                    cat: cat,
+                    palette: _palette,
+                    icons: _icons,
+                    onChanged: () => setState(() => _dirty = true),
+                    onRemove: () async {
+                      await WalletStore.instance.removeCustomCategory(i);
+                      setState(() { _cats.removeAt(i); _dirty = false; });
+                    },
+                  );
+                }),
+                GestureDetector(
+                  onTap: _addNew,
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withOpacity(0.07),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.accent.withOpacity(0.2)),
+                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(Icons.add_rounded, size: 16, color: AppColors.accent),
+                      const SizedBox(width: 6),
+                      Text('Add new category', style: TextStyle(color: AppColors.accent, fontSize: 13, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+
+          // Save button
+          Container(
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.text.withOpacity(0.07)))),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+            child: SizedBox(
+              width: double.infinity, height: 50,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  gradient: const LinearGradient(colors: [Color(0xFF9B88E8), Color(0xFF7B6BC8)]),
+                  boxShadow: [BoxShadow(color: const Color(0xFF9B88E8).withOpacity(0.35), blurRadius: 16, offset: const Offset(0, 4))],
+                ),
+                child: Material(color: Colors.transparent, child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _save,
+                  child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.check_rounded, color: AppColors.text, size: 18),
+                    const SizedBox(width: 7),
+                    Text('Save Changes', style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                  ])),
+                )),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EditCatCard extends StatefulWidget {
+  final Map<String, dynamic> cat;
+  final List<Color> palette;
+  final List<IconData> icons;
+  final VoidCallback onChanged;
+  final VoidCallback onRemove;
+  const _EditCatCard({required this.cat, required this.palette, required this.icons, required this.onChanged, required this.onRemove});
+  @override State<_EditCatCard> createState() => _EditCatCardState();
+}
+
+class _EditCatCardState extends State<_EditCatCard> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _amountCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl   = TextEditingController(text: widget.cat['name'] as String? ?? '');
+    _amountCtrl = TextEditingController(text: widget.cat['dailyAmount'] == 0.0 ? '' : '${widget.cat['dailyAmount']}');
+    _nameCtrl.addListener(_sync);
+    _amountCtrl.addListener(_sync);
+  }
+
+  void _sync() {
+    widget.cat['name']        = _nameCtrl.text;
+    widget.cat['dailyAmount'] = double.tryParse(_amountCtrl.text.trim()) ?? 0.0;
+    widget.onChanged();
+  }
+
+  @override
+  void dispose() { _nameCtrl.dispose(); _amountCtrl.dispose(); super.dispose(); }
+
+  void _showIconPicker(BuildContext context) {
+    final color = widget.cat['color'] as Color;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(color: AppColors.bgDeep, borderRadius: BorderRadius.circular(24)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 36, height: 4, margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
+          Text('Pick an Icon', style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 16),
+          Wrap(spacing: 12, runSpacing: 12, children: widget.icons.map((ic) {
+            final sel = ic.codePoint == (widget.cat['icon'] as IconData).codePoint;
+            return GestureDetector(
+              onTap: () { setState(() { widget.cat['icon'] = ic; }); widget.onChanged(); Navigator.pop(context); },
+              child: Container(
+                width: 48, height: 48,
+                decoration: BoxDecoration(
+                  color: sel ? color.withOpacity(0.2) : AppColors.text.withOpacity(0.06),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: sel ? color.withOpacity(0.6) : Colors.transparent, width: 1.5),
+                ),
+                child: Icon(ic, color: sel ? color : AppColors.text.withOpacity(0.5), size: 22),
+              ),
+            );
+          }).toList()),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color     = widget.cat['color'] as Color;
+    final icon      = widget.cat['icon']  as IconData;
+    final balance   = WalletStore.instance.getCategoryBalance(widget.cat['key'] as String);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.bgMid,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withOpacity(0.35)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Header
+        Row(children: [
+          GestureDetector(
+            onTap: () => _showIconPicker(context),
+            child: Container(
+              width: 38, height: 38,
+              decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withOpacity(0.3))),
+              child: Icon(icon, size: 19, color: color),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: TextField(
+            controller: _nameCtrl,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.text),
+            decoration: InputDecoration(
+              hintText: 'Category name…',
+              hintStyle: TextStyle(fontSize: 14, color: AppColors.text.withOpacity(0.3)),
+              border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.zero,
+            ),
+          )),
+          // Balance chip
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+            child: Text('₱${balance.toStringAsFixed(2)}', style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(onTap: widget.onRemove,
+            child: Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.text.withOpacity(0.3))),
+        ]),
+
+        const SizedBox(height: 10),
+
+        // Color palette
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: widget.palette.map((c) {
+            final sel = c.value == color.value;
+            return GestureDetector(
+              onTap: () { setState(() => widget.cat['color'] = c); widget.onChanged(); },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 130),
+                width: 26, height: 26,
+                margin: const EdgeInsets.only(right: 6),
+                decoration: BoxDecoration(color: c, shape: BoxShape.circle, border: Border.all(color: sel ? Colors.white : Colors.transparent, width: 2.5)),
+                child: sel ? const Icon(Icons.check_rounded, size: 13, color: Colors.white) : null,
+              ),
+            );
+          }).toList()),
+        ),
+
+        const SizedBox(height: 10),
+
+        // Amount
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(color: AppColors.bg.withOpacity(0.4), borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.text.withOpacity(0.07))),
+          child: Row(children: [
+            Text('₱', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color)),
+            const SizedBox(width: 8),
+            Expanded(child: TextField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.text),
+              decoration: InputDecoration(
+                hintText: '0.00 / day',
+                hintStyle: TextStyle(fontSize: 13, color: AppColors.text.withOpacity(0.25)),
+                border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.zero,
+              ),
+            )),
+            Text('/ day', style: TextStyle(fontSize: 11, color: AppColors.text.withOpacity(0.35))),
+          ]),
+        ),
+      ]),
     );
   }
 }

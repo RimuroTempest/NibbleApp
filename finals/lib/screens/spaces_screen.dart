@@ -412,7 +412,7 @@ class SpacesScreenState extends State<SpacesScreen>
           _saveSpaces();
         },
         onAddAttachment: (name) {
-          setState(() => task.attachments.add(SpaceAttachment(name: name)));
+         setState(() => task.attachments.add(SpaceAttachment(name: name.split('/').last, path: name)));
           _saveSpaces();
         },
         onRemoveAttachment: (a) {

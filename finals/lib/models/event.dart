@@ -15,7 +15,7 @@ extension EventCategoryExt on EventCategory {
       case EventCategory.academic:     return 'Academic';
       case EventCategory.organization: return 'Organization';
       case EventCategory.social:       return 'Social';
-      case EventCategory.health:       return 'Health & Wellness';
+      case EventCategory.health:       return 'Health';
       case EventCategory.other:        return 'Other';
     }
   }
@@ -25,7 +25,7 @@ extension EventCategoryExt on EventCategory {
       case EventCategory.academic:     return 'Classes, exams, school events';
       case EventCategory.organization: return 'Org meetings, clubs, volunteer';
       case EventCategory.social:       return 'Parties, hangouts, gatherings';
-      case EventCategory.health:       return 'Gym, appointments, rest days';
+      case EventCategory.health:       return 'Fitness, wellness, medical';
       case EventCategory.other:        return 'Anything else';
     }
   }
@@ -58,21 +58,12 @@ class Event {
   String? location;
   String? notes;
 
-  /// Start date of the event
   DateTime startDate;
-
-  /// End date (defaults to same as startDate for single-day events)
   DateTime endDate;
-
-  /// Optional start time
   TimeOfDay? startTime;
-
-  /// Optional end time
   TimeOfDay? endTime;
 
   final DateTime createdAt;
-
-  /// ID of a linked [WalletExpense]. Null if no expense is attached.
   String? linkedExpenseId;
 
   Event({
@@ -98,8 +89,6 @@ class Event {
 
   bool get hasTimeRange => startTime != null && endTime != null;
 
-  // ── Serialisation ─────────────────────────────────────────
-
   static TimeOfDay? _todFromMap(Map<String, dynamic>? m) =>
       m == null ? null : TimeOfDay(hour: m['h'] as int, minute: m['m'] as int);
 
@@ -109,7 +98,7 @@ class Event {
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
-        'category': category.index,
+        'category': category.name,
         'startDate': startDate.millisecondsSinceEpoch,
         'endDate': endDate.millisecondsSinceEpoch,
         'startTime': _todToMap(startTime),
@@ -123,9 +112,8 @@ class Event {
   factory Event.fromJson(Map<String, dynamic> j) => Event(
         id: j['id'] as String,
         title: j['title'] as String,
-        category: EventCategory.values[j['category'] as int],
-        startDate:
-            DateTime.fromMillisecondsSinceEpoch(j['startDate'] as int),
+        category: EventCategory.values.byName(j['category'] as String),
+        startDate: DateTime.fromMillisecondsSinceEpoch(j['startDate'] as int),
         endDate: DateTime.fromMillisecondsSinceEpoch(j['endDate'] as int),
         startTime: _todFromMap(j['startTime'] != null
             ? Map<String, dynamic>.from(j['startTime'] as Map)
@@ -136,7 +124,6 @@ class Event {
         location: j['location'] as String?,
         notes: j['notes'] as String?,
         linkedExpenseId: j['linkedExpenseId'] as String?,
-        createdAt:
-            DateTime.fromMillisecondsSinceEpoch(j['createdAt'] as int),
+        createdAt: DateTime.fromMillisecondsSinceEpoch(j['createdAt'] as int),
       );
 }

@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import '../constants/colors.dart';
 import '../widgets/wallet/wallet_sheet.dart';
 import '../store/wallet_store.dart'; // also imports SavingsPoint
-import '../widgets/create_wallet_entry_sheet.dart'
+import '../widgets/wallet/wallet_sheet.dart'
     hide WalletExpense, WalletExpenseStatus, WalletExpenseCategory, IndexedExpense, WalletSheet;
 import '../constants/app_colors.dart';
 
@@ -17,17 +17,13 @@ export '../widgets/wallet/wallet_sheet.dart'
 // ─────────────────────────────────────────────────────────────
 // Private background-only data models
 // ─────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────
+// Private background-only data models
+// ─────────────────────────────────────────────────────────────
 class _SavingsPoint {
   final String month;
   final double value;
   const _SavingsPoint(this.month, this.value);
-}
-
-class _HighPriorityBreakdown {
-  final String label;
-  final double amount;
-  final Color color;
-  const _HighPriorityBreakdown(this.label, this.amount, this.color);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -64,12 +60,13 @@ class WalletScreen extends StatefulWidget {
 }
 
 class _WalletScreenState extends State<WalletScreen> {
-  static const double _snapPeek = 0.20;
-  static const double _snapHalf = 0.50;
-  static const double _snapFull = 1.0;
+  static const double _snapPeek = 0.18;
+  static const double _snapHalf = 0.52;
+  static const double _snapFull = 0.96;
 
   late DraggableScrollableController _sheetController;
   double _sheetSize = _snapPeek;
+  
 
   ScrollController? _sheetScrollController;
 
@@ -124,22 +121,456 @@ class _WalletScreenState extends State<WalletScreen> {
     final sc = _sheetScrollController;
     if (sc == null || !sc.hasClients) return;
     try {
-      final pos = sc.position;
-      if (pos.pixels > pos.minScrollExtent) {
-        sc.jumpTo(pos.minScrollExtent);
+      if (sc.positions.isNotEmpty) {
+        final pos = sc.positions.first;
+        if (pos.pixels > pos.minScrollExtent) {
+          sc.jumpTo(pos.minScrollExtent);
+        }
       }
     } catch (_) {}
   }
 
-  // ── How many school days have elapsed this month so far ──
-  int _schoolDaysThisMonth(List<int> schoolDays) {
-    final now = DateTime.now();
-    int count = 0;
-    for (int d = 1; d <= now.day; d++) {
-      final weekday = DateTime(now.year, now.month, d).weekday;
-      if (schoolDays.contains(weekday)) count++;
+  void _showAddCategorySheet(
+      BuildContext context, WalletStore wallet) {
+    final nameCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    Color selectedColor = const Color(0xFF9B88E8);
+    IconData selectedIcon = Icons.folder_rounded;
+
+    const palette = [
+      Color(0xFF9B88E8), Color(0xFF3BBFA3), Color(0xFFE87070),
+      Color(0xFFE8D870), Color(0xFF4A90D9), Color(0xFFE8A870),
+      Color(0xFFF5A623), Color(0xFFB8E898),
+    ];
+    const icons = [
+      Icons.folder_rounded, Icons.star_rounded, Icons.favorite_rounded,
+      Icons.sports_esports_rounded, Icons.book_rounded, Icons.music_note_rounded,
+      Icons.directions_run_rounded, Icons.shopping_bag_rounded,
+      Icons.medical_services_rounded, Icons.home_rounded,
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setState) => Padding(
+          padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+                color: AppColors.bgDeep,
+                borderRadius: BorderRadius.circular(24)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(2))),
+              Text('Add Category',
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.text)),
+              const SizedBox(height: 16),
+              // Name
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                    color: AppColors.bgMid,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                        color: AppColors.text.withOpacity(0.1))),
+                child: TextField(
+                  controller: nameCtrl,
+                  style: TextStyle(
+                      color: AppColors.text, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: 'Category name',
+                    hintStyle: TextStyle(
+                        color: AppColors.text.withOpacity(0.3),
+                        fontSize: 14),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Amount
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                    color: AppColors.bgMid,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                        color: AppColors.text.withOpacity(0.1))),
+                child: Row(children: [
+                  Text('₱',
+                      style: TextStyle(
+                          color: selectedColor,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: amountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(
+                              decimal: true),
+                      style: TextStyle(
+                          color: AppColors.text,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold),
+                      decoration: InputDecoration(
+                        hintText: '0.00 / day',
+                        hintStyle: TextStyle(
+                            color: AppColors.text.withOpacity(0.3),
+                            fontSize: 14),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 12),
+              // Color palette
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: palette.map((c) {
+                    final sel = c.value == selectedColor.value;
+                    return GestureDetector(
+                      onTap: () =>
+                          setState(() => selectedColor = c),
+                      child: AnimatedContainer(
+                        duration:
+                            const Duration(milliseconds: 130),
+                        width: 28,
+                        height: 28,
+                        margin:
+                            const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color: sel
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              width: 2.5),
+                        ),
+                        child: sel
+                            ? const Icon(Icons.check_rounded,
+                                size: 14, color: Colors.white)
+                            : null,
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Icon grid
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: icons.map((ic) {
+                  final sel = ic == selectedIcon;
+                  return GestureDetector(
+                    onTap: () =>
+                        setState(() => selectedIcon = ic),
+                    child: AnimatedContainer(
+                      duration:
+                          const Duration(milliseconds: 130),
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: sel
+                            ? selectedColor.withOpacity(0.2)
+                            : AppColors.text.withOpacity(0.06),
+                        borderRadius:
+                            BorderRadius.circular(10),
+                        border: Border.all(
+                            color: sel
+                                ? selectedColor
+                                    .withOpacity(0.6)
+                                : Colors.transparent,
+                            width: 1.5),
+                      ),
+                      child: Icon(ic,
+                          color: sel
+                              ? selectedColor
+                              : AppColors.text
+                                  .withOpacity(0.5),
+                          size: 20),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                wallet.categoryAccrualFromMonthStart
+                    ? 'New categories accrue from the 1st of this month (calendar days). Change this under Edit Categories.'
+                    : 'New categories accrue from when you finished wallet setup (${wallet.budgetAnchorDate.isEmpty ? 'today' : wallet.budgetAnchorDate}). Change under Edit Categories.',
+                style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.text.withOpacity(0.45),
+                    height: 1.35),
+              ),
+              const SizedBox(height: 16),
+              // Save button
+              GestureDetector(
+                onTap: () async {
+                  final name = nameCtrl.text.trim();
+                  final daily = double.tryParse(
+                          amountCtrl.text.trim()) ??
+                      0.0;
+                  if (name.isEmpty) return;
+                  final key =
+                      'custom_${DateTime.now().millisecondsSinceEpoch}';
+                  await WalletStore.instance.addCustomCategory({
+                    'key': key,
+                    'name': name,
+                    'iconCode': selectedIcon.codePoint,
+                    'colorValue': selectedColor.value,
+                    'dailyAmount': daily,
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                      color: AppColors.accent,
+                      borderRadius: BorderRadius.circular(14)),
+                  child: Center(
+                      child: Text('Add Category',
+                          style: TextStyle(
+                              color: AppColors.bg,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold))),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showEditPerDiemLineItems(BuildContext context) {
+    final w = WalletStore.instance;
+    final items = w.perDiemItems.map((e) => Map<String, dynamic>.from(e)).toList();
+    if (items.isEmpty) {
+      items.add({'name': '', 'value': 0.0, 'isPct': false});
     }
-    return count;
+    final nameCtrls =
+        items.map((m) => TextEditingController(text: '${m['name'] ?? ''}')).toList();
+    final valCtrls = items
+        .map((m) => TextEditingController(
+            text: '${(m['value'] as num?)?.toDouble() ?? 0.0}'))
+        .toList();
+
+    void disposeCtrls() {
+      for (final c in nameCtrls) {
+        c.dispose();
+      }
+      for (final c in valCtrls) {
+        c.dispose();
+      }
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModal) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.bgDeep,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Per diem line items',
+                      style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Labels are for your reference. Amounts update your per diem daily total.',
+                      style: TextStyle(
+                        color: AppColors.text.withOpacity(0.45),
+                        fontSize: 11,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(ctx).size.height * 0.45,
+                      ),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: items.length,
+                        itemBuilder: (_, i) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: nameCtrls[i],
+                                    style: TextStyle(
+                                        color: AppColors.text, fontSize: 13),
+                                    decoration: InputDecoration(
+                                      hintText: 'Label',
+                                      filled: true,
+                                      fillColor: AppColors.bgMid,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: valCtrls[i],
+                                    keyboardType: const TextInputType.numberWithOptions(
+                                        decimal: true),
+                                    style: TextStyle(
+                                        color: AppColors.text, fontSize: 13),
+                                    decoration: InputDecoration(
+                                      hintText: '₱',
+                                      filled: true,
+                                      fillColor: AppColors.bgMid,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: () {
+                                    if (items.length <= 1) return;
+                                    final nc = nameCtrls.removeAt(i);
+                                    final vc = valCtrls.removeAt(i);
+                                    items.removeAt(i);
+                                    setModal(() {});
+                                    nc.dispose();
+                                    vc.dispose();
+                                  },
+                                  icon: Icon(Icons.remove_circle_outline_rounded,
+                                      color: AppColors.danger.withOpacity(0.65),
+                                      size: 22),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          items.add({'name': '', 'value': 0.0, 'isPct': false});
+                          nameCtrls.add(TextEditingController());
+                          valCtrls.add(TextEditingController(text: '0'));
+                          setModal(() {});
+                        },
+                        icon: Icon(Icons.add_rounded, color: AppColors.accent, size: 18),
+                        label: Text('Add line',
+                            style: TextStyle(
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: () async {
+                        final out = <Map<String, dynamic>>[];
+                        for (var i = 0; i < items.length; i++) {
+                          final v = double.tryParse(valCtrls[i].text.trim()) ?? 0.0;
+                          out.add({
+                            'name': nameCtrls[i].text.trim(),
+                            'value': v,
+                            'isPct': items[i]['isPct'] == true,
+                          });
+                        }
+                        double total = 0;
+                        for (final m in out) {
+                          final v = (m['value'] as num).toDouble();
+                          if (m['isPct'] == true) {
+                            total += w.dailyAllowance * (v / 100.0);
+                          } else {
+                            total += v;
+                          }
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        disposeCtrls();
+                        await w.setPerDiemItems(out);
+                        await w.setDailyBudgets(
+                          perDiemDaily: total,
+                          academicsDaily: w.academicsDaily,
+                          discretionaryDaily: w.discretionaryDaily,
+                          savingsDaily: w.savingsDaily,
+                        );
+                      },
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Center(
+                          child: Text(
+                            'Save',
+                            style: TextStyle(
+                              color: AppColors.bg,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(disposeCtrls);
   }
 
   @override
@@ -152,41 +583,52 @@ class _WalletScreenState extends State<WalletScreen> {
         final wallet = WalletStore.instance;
 
         // ── Build budget breakdown rows ───────────────────
-        final schoolDaysElapsed = _schoolDaysThisMonth(wallet.schoolDays);
-        debugPrint('schoolDays saved: ${wallet.schoolDays}');
-        debugPrint('schoolDaysElapsed: $schoolDaysElapsed');
-
-        double alloc(double daily) => daily * schoolDaysElapsed;
+        final now = DateTime.now();
+        final d = wallet.budgetAccrualDaysThrough(
+            DateTime(now.year, now.month, now.day));
+        final dMonth = wallet.budgetAccrualDaysThroughEndOfMonth(now);
+        double alloc(double daily) => daily * d;
 
         final budgetRows = <_BudgetBreakdownRow>[
           _BudgetBreakdownRow(
-            label:     'Per Diem',
-            icon:      Icons.fastfood_rounded,
-            color:     const Color(0xFFE87070),
-            allocated: alloc(wallet.perDiemDaily),
-            used:      wallet.perDiemSpent,
+            label: 'Per Diem',
+            icon: Icons.fastfood_rounded,
+            color: const Color(0xFFE87070),
+            allocated: wallet.perDiemDaily * dMonth,
+            used: wallet.perDiemImplicitConsumed + wallet.perDiemSpent,
           ),
           _BudgetBreakdownRow(
-            label:     'Academics',
-            icon:      Icons.school_rounded,
-            color:     const Color(0xFF9B88E8),
+            label: 'Academics',
+            icon: Icons.school_rounded,
+            color: const Color(0xFF9B88E8),
             allocated: alloc(wallet.academicsDaily),
-            used:      wallet.academicsSpent,
+            used: wallet.academicsSpent,
           ),
           _BudgetBreakdownRow(
-            label:     'Discretionary',
-            icon:      Icons.shopping_bag_rounded,
-            color:     const Color(0xFF4A90D9),
+            label: 'Discretionary',
+            icon: Icons.shopping_bag_rounded,
+            color: const Color(0xFF4A90D9),
             allocated: alloc(wallet.discretionaryDaily),
-            used:      wallet.discretionarySpent,
+            used: wallet.discretionarySpent,
           ),
           _BudgetBreakdownRow(
-            label:     'Savings',
-            icon:      Icons.savings_rounded,
-            color:     const Color(0xFF3BBFA3),
+            label: 'Savings',
+            icon: Icons.savings_rounded,
+            color: const Color(0xFF3BBFA3),
             allocated: alloc(wallet.savingsDaily),
-            used:      wallet.savingsSpent,
+            used: wallet.savingsSpent,
           ),
+          for (final cat in wallet.customCategories)
+            _BudgetBreakdownRow(
+              label: cat['name'] as String? ?? 'Custom',
+              icon: IconData(
+                cat['iconCode'] as int? ?? Icons.folder_rounded.codePoint,
+                fontFamily: 'MaterialIcons',
+              ),
+              color: Color(cat['colorValue'] as int? ?? 0xFF9B88E8),
+              allocated: alloc((cat['dailyAmount'] as num?)?.toDouble() ?? 0.0),
+              used: wallet.customCategorySpent(cat['key'] as String),
+            ),
         ];
 
     return Stack(
@@ -197,52 +639,73 @@ class _WalletScreenState extends State<WalletScreen> {
             physics: const ClampingScrollPhysics(),
             child: Padding(
               padding: EdgeInsets.only(bottom: screenHeight * _sheetSize),
-              child: _WalletBackground(
-                dailyAllowance:    wallet.dailyAllowance,
-                dailyRemaining:    wallet.dailyRemaining,
-                savings:           wallet.savings,
-                monthlyBudget:     wallet.monthlyBudget,
+             child: _WalletBackground(
+                dailyAllowance:     wallet.dailyAllowance,
+                dailyRemaining:     wallet.dailyRemaining,
+                savings:            wallet.savings,
+                monthlyBudget:      wallet.monthlyBudget,
                 budgetUsedFraction: wallet.budgetUsedFraction,
-                monthlySpent:      wallet.monthlySpent,
-                highPriorityBreakdown: [
-                  if (wallet.academicsBalance > 0)
-                    _HighPriorityBreakdown(
-                      'Academics',
-                      wallet.academicsBalance,
-                      const Color(0xFF9B88E8),
-                    ),
-                  if (wallet.discretionaryBalance > 0)
-                    _HighPriorityBreakdown(
-                      'Discretionary',
-                      wallet.discretionaryBalance,
-                      const Color(0xFF4A90D9),
-                    ),
-                  if (wallet.savingsBalance > 0)
-                    _HighPriorityBreakdown(
-                      'Savings',
-                      wallet.savingsBalance,
-                      const Color(0xFF3BBFA3),
-                    ),
-                ],
-                savingsHistory:      wallet.savingsHistory,
+                monthlySpent:       wallet.monthlySpent,
+                savingsHistory:     wallet.savingsHistory,
                 monthlySpendHistory: wallet.monthlySpendHistory,
-                schoolTotal: wallet.academicsBalance,
-                healthTotal: wallet.discretionaryBalance,
                 budgetBreakdownRows: budgetRows,
+                customCategories:   wallet.customCategories,
+                onEditPerDiemLineItems: () => _showEditPerDiemLineItems(context),
+                onEditCategory: (key, name, daily) async {
+                  // Handle built-in categories
+                  if (key == 'perDiem') {
+                    _showEditPerDiemLineItems(context);
+                    return;
+                  }
+                  if (key == 'academics') {
+                    await WalletStore.instance.setAcademicsDaily(daily);
+                    return;
+                  }
+                  if (key == 'discretionary') {
+                    await WalletStore.instance.setDiscretionaryDaily(daily);
+                    return;
+                  }
+                  if (key == 'savings') {
+                    await WalletStore.instance.setSavingsDaily(daily);
+                    return;
+                  }
+                  // Handle custom categories
+                  final idx = wallet.customCategories
+                      .indexWhere((c) => c['key'] == key);
+                  if (idx < 0) return;
+                  final updated = Map<String, dynamic>.from(
+                      wallet.customCategories[idx]);
+                  updated['name'] = name;
+                  updated['dailyAmount'] = daily;
+                  await WalletStore.instance
+                      .updateCustomCategory(idx, updated);
+                },
+                onRemoveCategory: (key) async {
+                  final idx = wallet.customCategories
+                      .indexWhere((c) => c['key'] == key);
+                  if (idx >= 0) {
+                    await WalletStore.instance
+                        .removeCustomCategory(idx);
+                  }
+                },
+                onAddCategory: () =>
+                    _showAddCategorySheet(context, wallet),
               ),
             ),
           ),
         ),
 
         // ── DRAGGABLE WALLET SHEET ────────────────────────────
-        DraggableScrollableSheet(
-          controller: _sheetController,
-          initialChildSize: _snapPeek,
-          minChildSize: _snapPeek,
-          maxChildSize: _snapFull,
-          snap: true,
-          snapSizes: const [_snapPeek, _snapHalf, _snapFull],
-          builder: (context, scrollController) {
+       DraggableScrollableSheet(
+        controller: _sheetController,
+        initialChildSize: _snapPeek,
+        minChildSize: _snapPeek,
+        maxChildSize: _snapFull,
+        snap: true,
+        snapSizes: const [_snapPeek, _snapHalf, _snapFull],
+        snapAnimationDuration: const Duration(milliseconds: 280),
+        shouldCloseOnMinExtent: false,
+        builder: (context, scrollController) {
             _sheetScrollController = scrollController;
             return DecoratedBox(
               decoration: const BoxDecoration(
@@ -259,10 +722,14 @@ class _WalletScreenState extends State<WalletScreen> {
                   topLeft: Radius.circular(28),
                   topRight: Radius.circular(28),
                 ),
-                child: ColoredBox(
+               child: ColoredBox(
                   color: AppColors.text,
-                  child: WalletSheet(
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: true,
+                    child: WalletSheet(
                     scrollController: scrollController,
+                   
                     dailyAllowance: wallet.dailyAllowance,
                     savings: wallet.savings,
                     monthlyBudget: wallet.monthlyBudget,
@@ -273,11 +740,11 @@ class _WalletScreenState extends State<WalletScreen> {
                             wallet.expenses[i].status == WalletExpenseStatus.overdue)
                           IndexedExpense(expense: wallet.expenses[i], storeIndex: i),
                     ],
-                    recent: [
-                      for (int i = 0; i < wallet.expenses.length; i++)
-                        if (wallet.expenses[i].status == WalletExpenseStatus.paid)
-                          IndexedExpense(expense: wallet.expenses[i], storeIndex: i),
-                    ],
+                   recent: [
+                    for (int i = 0; i < wallet.expenses.length; i++)
+                      if (wallet.expenses[i].status == WalletExpenseStatus.paid)
+                        IndexedExpense(expense: wallet.expenses[i], storeIndex: i),
+                  ],
                     savingsLog: wallet.savingsLog,
                     onTogglePaid: (index) =>
                         WalletStore.instance.toggleExpensePaidUnpaid(index),
@@ -291,6 +758,7 @@ class _WalletScreenState extends State<WalletScreen> {
                         WalletStore.instance.clearSavingsLog(),
                     onAddExpense: (expense) =>
                         WalletStore.instance.addExpense(expense),
+                 ),
                   ),
                 ),
               ),
@@ -317,18 +785,22 @@ class _WalletScreenState extends State<WalletScreen> {
 // Background
 // ─────────────────────────────────────────────────────────────
 class _WalletBackground extends StatelessWidget {
+  
   final double dailyAllowance;
   final double dailyRemaining;
   final double savings;
   final double monthlyBudget;
   final double budgetUsedFraction;
   final double monthlySpent;
-  final List<_HighPriorityBreakdown> highPriorityBreakdown;
-  final List<SavingsPoint> savingsHistory;
+ final List<SavingsPoint> savingsHistory;
   final List<MonthlySpendPoint> monthlySpendHistory;
-  final double schoolTotal;
-  final double healthTotal;
   final List<_BudgetBreakdownRow> budgetBreakdownRows;
+  final List<Map<String, dynamic>> customCategories;
+  final VoidCallback onEditPerDiemLineItems;
+  final void Function(String key, String name, double daily) onEditCategory;
+  final void Function(String key) onRemoveCategory;
+  final VoidCallback onAddCategory;
+  
 
   const _WalletBackground({
     required this.dailyAllowance,
@@ -337,12 +809,14 @@ class _WalletBackground extends StatelessWidget {
     required this.monthlyBudget,
     required this.budgetUsedFraction,
     required this.monthlySpent,
-    required this.highPriorityBreakdown,
     required this.savingsHistory,
     required this.monthlySpendHistory,
-    required this.schoolTotal,
-    required this.healthTotal,
     required this.budgetBreakdownRows,
+    required this.customCategories,
+    required this.onEditPerDiemLineItems,
+    required this.onEditCategory,
+    required this.onRemoveCategory,
+    required this.onAddCategory,
   });
 
   @override
@@ -406,9 +880,14 @@ class _WalletBackground extends StatelessWidget {
           const SizedBox(height: 16),
 
           // ── Budget Breakdown ──────────────────────────────
-          _SectionCard(
-            title: 'Budget Breakdown',
-            child: _BudgetBreakdownSection(rows: budgetBreakdownRows),
+          // ── Category Manager ──────────────────────────────
+          _CategoryManagerSection(
+            budgetRows: budgetBreakdownRows,
+            customCategories: customCategories,
+            onEditPerDiemLineItems: onEditPerDiemLineItems,
+            onEditCategory: onEditCategory,
+            onRemoveCategory: onRemoveCategory,
+            onAddCategory: onAddCategory,
           ),
 
           const SizedBox(height: 16),
@@ -424,18 +903,6 @@ class _WalletBackground extends StatelessWidget {
                 : _MonthlySpendLineChart(points: monthlySpendHistory),
           ),
 
-          const SizedBox(height: 16),
-
-          // ── High Priority breakdown donut ─────────────────
-        // ── High Priority breakdown donut ─────────────────
-          _SectionCard(
-            title: 'Budget Expenses Breakdown',
-            child: _HighPrioritySection(
-              items: highPriorityBreakdown,
-              academicsTotal: schoolTotal,
-              discretionaryTotal: healthTotal,
-            ),
-          ),
 
           const SizedBox(height: 16),
 
@@ -451,6 +918,432 @@ class _WalletBackground extends StatelessWidget {
           ),
 
           const SizedBox(height: 12),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Category Manager section — edit/remove/add all categories
+// ─────────────────────────────────────────────────────────────
+class _CategoryManagerSection extends StatelessWidget {
+  
+  final List<_BudgetBreakdownRow> budgetRows;
+  final List<Map<String, dynamic>> customCategories;
+  final VoidCallback onEditPerDiemLineItems;
+  final void Function(String key, String name, double daily) onEditCategory;
+  final void Function(String key) onRemoveCategory;
+  final VoidCallback onAddCategory;
+
+  const _CategoryManagerSection({
+    required this.budgetRows,
+    required this.customCategories,
+    required this.onEditPerDiemLineItems,
+    required this.onEditCategory,
+    required this.onRemoveCategory,
+    required this.onAddCategory,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+   // Determine which labels belong to custom categories for edit/remove support
+    final customKeys = { for (final c in customCategories) (c['name'] as String? ?? 'Custom'): c };
+
+    final visibleRows = budgetRows;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.bgMid,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.text.withOpacity(0.08)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Category Balances',
+                style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold)),
+            GestureDetector(
+              onTap: onAddCategory,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.add_rounded,
+                      size: 14, color: AppColors.accent),
+                  const SizedBox(width: 4),
+                  Text('Add',
+                      style: TextStyle(
+                          color: AppColors.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700)),
+                ]),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (visibleRows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: Text(
+                'No active categories.\nComplete onboarding to set up your budget.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: AppColors.text.withOpacity(0.3),
+                    fontSize: 13),
+              ),
+            ),
+          )
+        else
+          ...visibleRows.map((row) {
+           final cat = customKeys[row.label];
+            final isCustom = cat != null;
+            final key = isCustom
+                ? cat['key'] as String
+                : switch (row.label) {
+                    'Academics' => 'academics',
+                    'Discretionary' => 'discretionary',
+                    'Savings' => 'savings',
+                    'Per Diem' => 'perDiem',
+                    _ => row.label.toLowerCase(),
+                  };
+            final daily = isCustom
+                ? (cat['dailyAmount'] as num?)?.toDouble() ?? 0.0
+                : switch (row.label) {
+                    'Academics' => WalletStore.instance.academicsDaily,
+                    'Discretionary' => WalletStore.instance.discretionaryDaily,
+                    'Savings' => WalletStore.instance.savingsDaily,
+                    'Per Diem' => WalletStore.instance.perDiemDaily,
+                    _ => 0.0,
+                  };
+            return _CategoryBalanceTile(
+              icon: row.icon,
+              color: row.color,
+              label: row.label,
+              balance: WalletStore.instance.getCategoryBalance(key),
+              dailyRate: daily,
+              isBuiltIn: !isCustom,
+              onEdit: row.label == 'Per Diem'
+                  ? onEditPerDiemLineItems
+                  : () => _showEditSheet(
+                      context, key, row.label, daily, row.color, onEditCategory),
+              onRemove: isCustom ? () => onRemoveCategory(key) : null,
+              allocated: row.allocated,
+              used: row.used,
+            );
+          }),
+      ]),
+    );
+  }
+
+  void _showEditSheet(
+    BuildContext context,
+    String key,
+    String currentName,
+    double currentDaily,
+    Color color,
+    void Function(String, String, double) onEdit,
+  ) {
+    final nameCtrl =
+        TextEditingController(text: currentName);
+    final amountCtrl = TextEditingController(
+        text: currentDaily > 0
+            ? currentDaily.toStringAsFixed(2)
+            : '');
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Padding(
+        padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+              color: AppColors.bgDeep,
+              borderRadius: BorderRadius.circular(24)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(2))),
+            Text('Edit Category',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.text)),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                  color: AppColors.bgMid,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: AppColors.text.withOpacity(0.1))),
+              child: TextField(
+                controller: nameCtrl,
+                style: TextStyle(
+                    color: AppColors.text, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Category name',
+                  hintStyle: TextStyle(
+                      color: AppColors.text.withOpacity(0.3),
+                      fontSize: 14),
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                  color: AppColors.bgMid,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: AppColors.text.withOpacity(0.1))),
+              child: Row(children: [
+                Text('₱',
+                    style: TextStyle(
+                        color: color,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(
+                            decimal: true),
+                    style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold),
+                    decoration: InputDecoration(
+                      hintText: '0.00 / day',
+                      hintStyle: TextStyle(
+                          color: AppColors.text.withOpacity(0.3),
+                          fontSize: 14),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 16),
+            GestureDetector(
+              onTap: () {
+                final name = nameCtrl.text.trim();
+                final daily =
+                    double.tryParse(amountCtrl.text.trim()) ??
+                        currentDaily;
+                if (name.isNotEmpty) {
+                  onEdit(key, name, daily);
+                }
+                Navigator.pop(context);
+              },
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    borderRadius: BorderRadius.circular(14)),
+                child: Center(
+                    child: Text('Save Changes',
+                        style: TextStyle(
+                            color: AppColors.bg,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold))),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Category balance tile — bar style (like Budget Breakdown)
+// ─────────────────────────────────────────────────────────────
+class _CategoryBalanceTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final double balance;
+  final double dailyRate;
+  final bool isBuiltIn;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRemove;
+  final double allocated;
+  final double used;
+
+  const _CategoryBalanceTile({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.balance,
+    required this.dailyRate,
+    required this.isBuiltIn,
+    required this.onEdit,
+    required this.onRemove,
+    required this.allocated,
+    required this.used,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isOver   = used > allocated && allocated > 0;
+    final barColor = isOver ? const Color(0xFFE87070) : color;
+    final fraction = allocated <= 0
+        ? 0.0
+        : (used / allocated).clamp(0.02, 1.0);
+    final pctLabel = allocated <= 0
+        ? ''
+        : '${((used / allocated) * 100).round()}% used';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, color: color, size: 14),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (pctLabel.isNotEmpty) ...[
+                Text(
+                  pctLabel,
+                  style: TextStyle(
+                    color: barColor.withOpacity(0.85),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  allocated <= 0
+                      ? 'Not set'
+                      : isOver
+                          ? '₱${(used - allocated).toStringAsFixed(2)} over'
+                          : '₱${balance.toStringAsFixed(2)} left',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isOver
+                        ? const Color(0xFFE87070)
+                        : AppColors.text.withOpacity(0.55),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '₱${allocated.toStringAsFixed(0)}',
+                style: TextStyle(
+                  color: AppColors.text.withOpacity(0.35),
+                  fontSize: 11,
+                ),
+              ),
+             const SizedBox(width: 8),
+              GestureDetector(
+                onTap: onEdit,
+                child: Icon(Icons.edit_rounded,
+                    size: 16,
+                    color: AppColors.text.withOpacity(0.4)),
+              ),
+              if (!isBuiltIn) ...[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: onRemove,
+                  child: Icon(Icons.remove_circle_outline_rounded,
+                      size: 16,
+                      color: const Color(0xFFE87070).withOpacity(0.7)),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          Stack(
+            children: [
+              Container(
+                height: 7,
+                decoration: BoxDecoration(
+                  color: AppColors.text.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              FractionallySizedBox(
+                widthFactor: fraction,
+                child: Container(
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: barColor,
+                    borderRadius: BorderRadius.circular(4),
+                    boxShadow: [
+                      BoxShadow(
+                        color: barColor.withOpacity(0.45),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            allocated <= 0
+                ? '—'
+                : '₱${used.toStringAsFixed(2)} of ₱${allocated.toStringAsFixed(2)} allocated',
+            style: TextStyle(
+              color: AppColors.text.withOpacity(0.35),
+              fontSize: 10,
+            ),
+          ),
         ],
       ),
     );
@@ -954,238 +1847,6 @@ class _MonthlySpendLinePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter _) => true;
 }
 
-// ─────────────────────────────────────────────────────────────
-// High Priority section
-// ─────────────────────────────────────────────────────────────
-class _HighPrioritySection extends StatelessWidget {
-  final List<_HighPriorityBreakdown> items;
-  final double academicsTotal;
-  final double discretionaryTotal;
-
-  const _HighPrioritySection({
-    required this.items,
-    required this.academicsTotal,
-    required this.discretionaryTotal,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(flex: 7, child: _HighPriorityDonut(items: items)),
-        const SizedBox(width: 8),
-        Expanded(
-          flex: 3,
-          child: Column(
-            children: [
-              _BalanceCard(
-                label: 'Academics',
-                icon: Icons.school_rounded,
-                color: const Color(0xFF9B88E8),
-                total: academicsTotal > 0 ? academicsTotal : null,
-              ),
-              const SizedBox(height: 10),
-              _BalanceCard(
-                label: 'Discretionary',
-                icon: Icons.shopping_bag_rounded,
-                color: const Color(0xFF4A90D9),
-                total: discretionaryTotal > 0 ? discretionaryTotal : null,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _BalanceCard extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final Color color;
-  final double? total;
-
-  const _BalanceCard({
-    required this.label,
-    required this.icon,
-    required this.color,
-    this.total,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isEmpty = total == null;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppColors.bg.withOpacity(0.35),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.text.withOpacity(0.10)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 11, color: color),
-              const SizedBox(width: 5),
-          Text(label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  )),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            isEmpty ? '—' : '₱${total!.toStringAsFixed(2)}',
-            style: TextStyle(
-              color: isEmpty ? AppColors.text.withOpacity(0.25) : AppColors.text,
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text('Total spent',
-              style: TextStyle(color: AppColors.text.withOpacity(0.4), fontSize: 10)),
-        ],
-      ),
-    );
-  }
-}
-
-class _HighPriorityDonut extends StatelessWidget {
-  final List<_HighPriorityBreakdown> items;
-  const _HighPriorityDonut({required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    final isEmpty = items.isEmpty;
-    final total = isEmpty ? 0.0 : items.fold(0.0, (s, i) => s + i.amount);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: 100,
-          height: 100,
-          child: CustomPaint(
-            painter: _HighPriorityDonutPainter(items: items, total: total),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    isEmpty ? '₱0' : '₱${total.toStringAsFixed(0)}',
-                    style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text('Total',
-                      style: TextStyle(
-                        color: AppColors.text.withOpacity(0.6),
-                        fontSize: 9,
-                      )),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: isEmpty
-              ? Text('No expenses\nadded yet',
-                  style: TextStyle(color: AppColors.text.withOpacity(0.3), fontSize: 12))
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: items
-                      .map((item) => Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 8, height: 8,
-                                  decoration: BoxDecoration(
-                                      color: item.color, shape: BoxShape.circle),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(item.label,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: AppColors.text,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                          )),
-                                      Text(
-                                        '₱${item.amount.toStringAsFixed(0)}  ·  ${(item.amount / total * 100).round()}%',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: AppColors.text.withOpacity(0.5),
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ))
-                      .toList(),
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _HighPriorityDonutPainter extends CustomPainter {
-  final List<_HighPriorityBreakdown> items;
-  final double total;
-  const _HighPriorityDonutPainter({required this.items, required this.total});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.width / 2 - 10;
-    const stroke = 20.0;
-    const pi = math.pi;
-    final rect = Rect.fromCircle(center: center, radius: radius);
-
-    canvas.drawArc(rect, 0, 2 * pi, false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = stroke
-          ..color = AppColors.text.withOpacity(0.12));
-
-    if (total == 0) return;
-
-    double start = -pi / 2;
-    for (final item in items) {
-      final sweep = 2 * pi * (item.amount / total);
-      if (sweep <= 0) continue;
-      canvas.drawArc(rect, start, sweep, false,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = stroke
-            ..strokeCap = StrokeCap.round
-            ..color = item.color);
-      start += sweep + 0.05;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter _) => true;
-}
 
 // ─────────────────────────────────────────────────────────────
 // Savings line chart

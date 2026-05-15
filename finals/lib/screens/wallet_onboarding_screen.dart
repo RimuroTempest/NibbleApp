@@ -79,6 +79,11 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
   bool _savingsEnabled       = true;
   bool _savingsIsPct         = false;
   bool _savingsManual        = false;
+  /// Applies to Per Diem, Academics, Discretionary, Savings, and all custom buckets.
+  bool _categoryAccrualFromMonthStart = false;
+
+  // ── Custom categories ─────────────────────────────────────
+  final List<Map<String, dynamic>> _customCats = [];
 
   double _resolveVal(TextEditingController ctrl, bool isPct) {
     final v = double.tryParse(ctrl.text.trim()) ?? 0.0;
@@ -92,9 +97,19 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
 
   double get _academicsAmt     => _academicsEnabled     ? _resolveVal(_academicsCtrl,     _academicsIsPct)     : 0.0;
   double get _discretionaryAmt => _discretionaryEnabled ? _resolveVal(_discretionaryCtrl, _discretionaryIsPct) : 0.0;
-  double get _savingsRemainder => (_dailyRate - _perDiemTotal - _academicsAmt - _discretionaryAmt).clamp(0.0, double.infinity);
+  double get _customCatsDailyTotal => _customCats.fold<double>(
+        0.0,
+        (sum, c) => sum + ((c['dailyAmount'] as num?)?.toDouble() ?? 0.0),
+      );
+  double get _savingsRemainder => (_dailyRate -
+          _perDiemTotal -
+          _academicsAmt -
+          _discretionaryAmt -
+          _customCatsDailyTotal)
+      .clamp(0.0, double.infinity);
   double get _savingsAmt       => !_savingsEnabled ? 0.0 : _savingsManual ? _resolveVal(_savingsCtrl, _savingsIsPct) : _savingsRemainder;
-  double get _totalAllocated   => _perDiemTotal + _academicsAmt + _discretionaryAmt + _savingsAmt;
+  double get _totalAllocated   =>
+      _perDiemTotal + _academicsAmt + _discretionaryAmt + _customCatsDailyTotal + _savingsAmt;
 
   // ── Animation ─────────────────────────────────────────────
   late final AnimationController _fadeCtrl;
@@ -206,6 +221,16 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
     // markOnboardingComplete calls runDailyAccumulation which reads
     // these daily rates — they must be saved first or accumulation
     // will multiply 0 × days and write zeros to categoryBalances.
+    // Save custom categories
+    final customCatsData = _customCats.map((c) => {
+      'key':                c['key'],
+      'name':               c['name'],
+      'iconCode':           (c['icon'] as IconData).codePoint,
+      'colorValue':         (c['color'] as Color).value,
+      'dailyAmount':        c['dailyAmount'],
+    }).toList();
+    await WalletStore.instance.setCustomCategories(customCatsData);
+
     await WalletStore.instance.setDailyBudgets(
       perDiemDaily:       _perDiemTotal,
       academicsDaily:     _academicsEnabled ? _academicsAmt     : 0,
@@ -213,10 +238,11 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
       savingsDaily:       _savingsEnabled ? _savingsAmt         : 0,
     );
 
-    // ── Step 5: Mark onboarding complete — seeds today's balances ──
+    // ── Step 5: Mark onboarding complete — seeds all category balances ──
     await WalletStore.instance.markOnboardingComplete(
       originalAmount: double.tryParse(_allowanceCtrl.text.trim()) ?? 0.0,
       frequency: ['daily', 'weekly', 'monthly'][_allowanceFreq],
+      categoryAccrualFromMonthStart: _categoryAccrualFromMonthStart,
     );
 
     await ClassScheduleStore.instance.reload();
@@ -260,6 +286,9 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
                     ),
                     _Step3Budget(
                       dailyRate: _dailyRate,
+                      categoryAccrualFromMonthStart: _categoryAccrualFromMonthStart,
+                      onCategoryAccrualFromMonthStart: (v) =>
+                          setState(() => _categoryAccrualFromMonthStart = v),
                       perDiemItems: _perDiemItems,
                       academicsCtrl: _academicsCtrl,
                       academicsIsPct: _academicsIsPct,
@@ -273,13 +302,16 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
                       savingsManual: _savingsManual,
                       savingsRemainder: _savingsRemainder,
                       totalAllocated: _totalAllocated,
+                      customCats: _customCats,
                       onPerDiemChanged: () => setState(() {}),
                       onAddPerDiem: () => setState(() {
+                        final ctrl = TextEditingController();
+                        ctrl.addListener(() { if (mounted) setState(() {}); });
                         _perDiemItems.add({
                           'name': '',
                           'icon': Icons.receipt_rounded,
                           'color': AppColors.accent,
-                          'ctrl': TextEditingController(),
+                          'ctrl': ctrl,
                           'isPct': false,
                         });
                       }),
@@ -296,6 +328,17 @@ class _WalletOnboardingScreenState extends State<WalletOnboardingScreen>
                       onSavingsEnabled:       (v) => setState(() => _savingsEnabled       = v),
                       onSavingsManual:        (v) => setState(() => _savingsManual        = v),
                       onSavingsIsPct:         (v) => setState(() => _savingsIsPct         = v),
+                      onCustomCatChanged:     () => setState(() {}),
+                      onAddCustomCat:         () => setState(() {
+                        _customCats.add({
+                          'key':                'custom_${DateTime.now().millisecondsSinceEpoch}',
+                          'name':               '',
+                          'icon':               Icons.folder_rounded,
+                          'color':              AppColors.accent,
+                          'dailyAmount':        0.0,
+                        });
+                      }),
+                      onRemoveCustomCat:      (i) => setState(() => _customCats.removeAt(i)),
                     ),
                   ],
                 ),
@@ -654,6 +697,8 @@ class _Step2Allowance extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────
 class _Step3Budget extends StatelessWidget {
   final double dailyRate;
+  final bool categoryAccrualFromMonthStart;
+  final ValueChanged<bool> onCategoryAccrualFromMonthStart;
   final List<Map<String, dynamic>> perDiemItems;
   final TextEditingController academicsCtrl;
   final bool academicsIsPct, academicsEnabled;
@@ -668,18 +713,26 @@ class _Step3Budget extends StatelessWidget {
   final ValueChanged<bool> onAcademicsEnabled, onAcademicsIsPct;
   final ValueChanged<bool> onDiscretionaryEnabled, onDiscretionaryIsPct;
   final ValueChanged<bool> onSavingsEnabled, onSavingsManual, onSavingsIsPct;
+  final List<Map<String, dynamic>> customCats;
+  final VoidCallback onCustomCatChanged, onAddCustomCat;
+  final void Function(int) onRemoveCustomCat;
 
   const _Step3Budget({
-    required this.dailyRate, required this.perDiemItems,
+    required this.dailyRate,
+    required this.categoryAccrualFromMonthStart,
+    required this.onCategoryAccrualFromMonthStart,
+    required this.perDiemItems,
     required this.academicsCtrl, required this.academicsIsPct, required this.academicsEnabled,
     required this.discretionaryCtrl, required this.discretionaryIsPct, required this.discretionaryEnabled,
     required this.savingsEnabled, required this.savingsCtrl, required this.savingsIsPct,
     required this.savingsManual, required this.savingsRemainder, required this.totalAllocated,
+    required this.customCats,
     required this.onPerDiemChanged, required this.onAddPerDiem,
     required this.onRemovePerDiem, required this.onTogglePerDiemPct,
     required this.onAcademicsEnabled, required this.onAcademicsIsPct,
     required this.onDiscretionaryEnabled, required this.onDiscretionaryIsPct,
     required this.onSavingsEnabled, required this.onSavingsManual, required this.onSavingsIsPct,
+    required this.onCustomCatChanged, required this.onAddCustomCat, required this.onRemoveCustomCat,
   });
 
   @override
@@ -712,6 +765,54 @@ class _Step3Budget extends StatelessWidget {
               ),
             ),
           ]),
+        ),
+        const SizedBox(height: 16),
+
+        // ── Global accrual start (all budget buckets) ───────────
+        Text('When balances start building', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.text)),
+        const SizedBox(height: 6),
+        Text('Applies to Per Diem, Academics, Discretionary, Savings, and custom categories.', style: GoogleFonts.poppins(fontSize: 11, color: AppColors.text.withOpacity(0.45), height: 1.35)),
+        const SizedBox(height: 10),
+        GestureDetector(
+          onTap: () => onCategoryAccrualFromMonthStart(true),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: categoryAccrualFromMonthStart ? AppColors.accent.withOpacity(0.1) : AppColors.bgMid,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: categoryAccrualFromMonthStart ? AppColors.accent.withOpacity(0.35) : AppColors.text.withOpacity(0.08)),
+            ),
+            child: Row(children: [
+              Icon(Icons.calendar_month_rounded, size: 18, color: categoryAccrualFromMonthStart ? AppColors.accent : AppColors.text.withOpacity(0.45)),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('From 1st of this month', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: categoryAccrualFromMonthStart ? AppColors.accent : AppColors.text)),
+                Text('Counts school days from the 1st through today.', style: GoogleFonts.poppins(fontSize: 10, color: AppColors.text.withOpacity(0.38), height: 1.3)),
+              ])),
+              Icon(categoryAccrualFromMonthStart ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, size: 18, color: categoryAccrualFromMonthStart ? AppColors.accent : AppColors.text.withOpacity(0.28)),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 8),
+        GestureDetector(
+          onTap: () => onCategoryAccrualFromMonthStart(false),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: !categoryAccrualFromMonthStart ? AppColors.accent.withOpacity(0.1) : AppColors.bgMid,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: !categoryAccrualFromMonthStart ? AppColors.accent.withOpacity(0.35) : AppColors.text.withOpacity(0.08)),
+            ),
+            child: Row(children: [
+              Icon(Icons.flag_rounded, size: 18, color: !categoryAccrualFromMonthStart ? AppColors.accent : AppColors.text.withOpacity(0.45)),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('From when you finish setup', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: !categoryAccrualFromMonthStart ? AppColors.accent : AppColors.text)),
+                Text('Counts school days starting today only.', style: GoogleFonts.poppins(fontSize: 10, color: AppColors.text.withOpacity(0.38), height: 1.3)),
+              ])),
+              Icon(!categoryAccrualFromMonthStart ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, size: 18, color: !categoryAccrualFromMonthStart ? AppColors.accent : AppColors.text.withOpacity(0.28)),
+            ]),
+          ),
         ),
         const SizedBox(height: 20),
 
@@ -888,7 +989,229 @@ class _Step3Budget extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 20),
+
+        // ── CUSTOM CATEGORIES ─────────────────────────────────
+        Row(children: [
+          Container(width: 32, height: 32,
+            decoration: BoxDecoration(color: AppColors.accent.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+            child: Icon(Icons.add_circle_outline_rounded, size: 16, color: AppColors.accent)),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Custom Categories', style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+            Text('Create your own accumulating budget bucket', style: GoogleFonts.poppins(fontSize: 11, color: AppColors.text.withOpacity(0.45))),
+          ])),
+        ]),
+        const SizedBox(height: 10),
+
+        ...List.generate(customCats.length, (i) {
+          final cat = customCats[i];
+          return _CustomCategoryCard(
+            cat: cat, index: i,
+            onChanged: onCustomCatChanged,
+            onRemove: () => onRemoveCustomCat(i),
+          );
+        }),
+
+        GestureDetector(
+          onTap: onAddCustomCat,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withOpacity(0.07),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.accent.withOpacity(0.2), style: BorderStyle.solid),
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.add_rounded, size: 14, color: AppColors.accent),
+              const SizedBox(width: 6),
+              Text('Add custom category', style: GoogleFonts.poppins(fontSize: 12, color: AppColors.accent, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        ),
+
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: AppColors.accent.withOpacity(0.07), borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.accent.withOpacity(0.15))),
+          child: Row(children: [
+            Icon(Icons.info_outline_rounded, size: 14, color: AppColors.accent.withOpacity(0.7)),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Custom categories accumulate daily like Academics & Discretionary. You can edit them anytime in the Wallet screen.', style: GoogleFonts.poppins(fontSize: 11, color: AppColors.text.withOpacity(0.55), height: 1.4))),
+          ]),
+        ),
+        const SizedBox(height: 20),
       ]),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Custom Category Card (onboarding Step 3)
+// ─────────────────────────────────────────────────────────────
+class _CustomCategoryCard extends StatefulWidget {
+  final Map<String, dynamic> cat;
+  final int index;
+  final VoidCallback onChanged;
+  final VoidCallback onRemove;
+  const _CustomCategoryCard({required this.cat, required this.index, required this.onChanged, required this.onRemove});
+  @override State<_CustomCategoryCard> createState() => _CustomCategoryCardState();
+}
+
+class _CustomCategoryCardState extends State<_CustomCategoryCard> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _amountCtrl;
+
+  static const _palette = [
+    Color(0xFF9B88E8), Color(0xFF3BBFA3), Color(0xFFE87070),
+    Color(0xFFE8D870), Color(0xFF4A90D9), Color(0xFFE8A870),
+    Color(0xFFF5A623), Color(0xFFB8E898),
+  ];
+  static const _icons = [
+    Icons.folder_rounded, Icons.star_rounded, Icons.favorite_rounded,
+    Icons.sports_esports_rounded, Icons.book_rounded, Icons.music_note_rounded,
+    Icons.directions_run_rounded, Icons.shopping_bag_rounded,
+    Icons.medical_services_rounded, Icons.home_rounded,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl   = TextEditingController(text: widget.cat['name'] as String? ?? '');
+    _amountCtrl = TextEditingController(text: widget.cat['dailyAmount'] == 0.0 ? '' : '${widget.cat['dailyAmount']}');
+    _nameCtrl.addListener(_sync);
+    _amountCtrl.addListener(_sync);
+  }
+
+  void _sync() {
+    widget.cat['name']        = _nameCtrl.text;
+    widget.cat['dailyAmount'] = double.tryParse(_amountCtrl.text.trim()) ?? 0.0;
+    widget.onChanged();
+  }
+
+  @override
+  void dispose() { _nameCtrl.dispose(); _amountCtrl.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.cat['color'] as Color;
+    final icon  = widget.cat['icon']  as IconData;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.bgMid,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withOpacity(0.35)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Header row
+        Row(children: [
+          GestureDetector(
+            onTap: () => _showIconPicker(context, color, icon),
+            child: Container(
+              width: 38, height: 38,
+              decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withOpacity(0.3))),
+              child: Icon(icon, size: 19, color: color),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: TextField(
+            controller: _nameCtrl,
+            style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.text),
+            decoration: InputDecoration(
+              hintText: 'Category name…',
+              hintStyle: GoogleFonts.poppins(fontSize: 14, color: AppColors.text.withOpacity(0.3)),
+              border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.zero,
+            ),
+          )),
+          GestureDetector(
+            onTap: widget.onRemove,
+            child: Icon(Icons.remove_circle_outline_rounded, size: 20, color: AppColors.text.withOpacity(0.3)),
+          ),
+        ]),
+
+        const SizedBox(height: 10),
+
+        // Color row
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: _palette.map((c) {
+            final sel = c.value == color.value;
+            return GestureDetector(
+              onTap: () { setState(() => widget.cat['color'] = c); widget.onChanged(); },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 130),
+                width: 26, height: 26,
+                margin: const EdgeInsets.only(right: 6),
+                decoration: BoxDecoration(
+                  color: c,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: sel ? Colors.white : Colors.transparent, width: 2.5),
+                ),
+                child: sel ? const Icon(Icons.check_rounded, size: 13, color: Colors.white) : null,
+              ),
+            );
+          }).toList()),
+        ),
+
+        const SizedBox(height: 10),
+
+        // Amount row
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(color: AppColors.bg.withOpacity(0.4), borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.text.withOpacity(0.07))),
+          child: Row(children: [
+            Text('₱', style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.bold, color: color)),
+            const SizedBox(width: 8),
+            Expanded(child: TextField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+              textAlign: TextAlign.right,
+              style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.text),
+              decoration: InputDecoration(
+                hintText: '0.00 / day',
+                hintStyle: GoogleFonts.poppins(fontSize: 13, color: AppColors.text.withOpacity(0.25)),
+                border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.zero,
+              ),
+            )),
+            Text('/ day', style: GoogleFonts.poppins(fontSize: 11, color: AppColors.text.withOpacity(0.35))),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  void _showIconPicker(BuildContext context, Color currentColor, IconData currentIcon) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(color: AppColors.bgDeep, borderRadius: BorderRadius.circular(24)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 36, height: 4, margin: const EdgeInsets.only(bottom: 16), decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(2))),
+          Text('Pick an Icon', style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.text)),
+          const SizedBox(height: 16),
+          Wrap(spacing: 12, runSpacing: 12, children: _icons.map((ic) {
+            final sel = ic == currentIcon;
+            return GestureDetector(
+              onTap: () { setState(() => widget.cat['icon'] = ic); widget.onChanged(); Navigator.pop(context); },
+              child: Container(
+                width: 48, height: 48,
+                decoration: BoxDecoration(
+                  color: sel ? currentColor.withOpacity(0.2) : AppColors.text.withOpacity(0.06),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: sel ? currentColor.withOpacity(0.6) : Colors.transparent, width: 1.5),
+                ),
+                child: Icon(ic, color: sel ? currentColor : AppColors.text.withOpacity(0.5), size: 22),
+              ),
+            );
+          }).toList()),
+        ]),
+      ),
     );
   }
 }

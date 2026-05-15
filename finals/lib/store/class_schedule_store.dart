@@ -40,6 +40,9 @@ class ClassScheduleStore extends ChangeNotifier {
   Future<void> load() async {
     await _initNotifications();
     await _loadFromPrefs();
+    for (final s in _schedules) {
+      await _scheduleNotifications(s);
+    }
   }
 
   /// Cancels existing notifications, clears the list, then reloads

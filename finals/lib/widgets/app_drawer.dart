@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../constants/colors.dart';
 import '../models/space.dart';
 import '../screens/login_screen.dart';
@@ -233,12 +234,41 @@ class _AppDrawerState extends State<AppDrawer>
                             overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 2),
-                          () {
+                         () {
                             final tag = AuthStore.instance.userTag;
                             if (tag.isNotEmpty) {
-                              return Text(tag,
-                                  style: TextStyle(
-                                      color: AppColors.text, fontSize: 12));
+                              return GestureDetector(
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: tag));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Row(children: [
+                                        Icon(Icons.check_circle_rounded, color: AppColors.bg, size: 16),
+                                        const SizedBox(width: 8),
+                                        Text('ID copied to clipboard',
+                                            style: TextStyle(color: AppColors.bg, fontSize: 13)),
+                                      ]),
+                                      backgroundColor: AppColors.accent,
+                                      behavior: SnackBarBehavior.floating,
+                                      duration: const Duration(seconds: 2),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                                    ),
+                                  );
+                                },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(tag,
+                                        style: TextStyle(
+                                            color: AppColors.text, fontSize: 12)),
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.copy_rounded,
+                                        size: 12,
+                                        color: AppColors.text.withOpacity(0.5)),
+                                  ],
+                                ),
+                              );
                             }
                             return const SizedBox.shrink();
                           }(),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:open_file/open_file.dart';
 import '../../constants/colors.dart';
 import '../../models/space.dart';
 import '../../models/app_notification.dart';
@@ -904,8 +905,8 @@ class _TaskDetailSheetState extends State<TaskDetailSheet> {
     );
     if (result != null && result.files.isNotEmpty) {
       final file = result.files.first;
-      final name = file.name;
-      widget.onAddAttachment(name);
+      if (file.path == null) return;
+      widget.onAddAttachment(file.path!);
     }
   }
 
@@ -1168,7 +1169,9 @@ class _TaskDetailSheetState extends State<TaskDetailSheet> {
                       children: [
                         ...task.attachments.map((attachment) => Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: Container(
+                          child: GestureDetector(
+                            onTap: () => OpenFile.open(attachment.path),
+                            child: Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
                               color: AppColors.text.withOpacity(0.05),
@@ -1190,7 +1193,7 @@ class _TaskDetailSheetState extends State<TaskDetailSheet> {
                                 ),
                               ],
                             ),
-                          ),
+                          )),
                         )),
                         GestureDetector(
                           onTap: _addAttachment,
